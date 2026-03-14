@@ -1,0 +1,90 @@
+# ─────────────────────────────────────────────
+# Ambiente / Segredos
+# ─────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+.env.production
+*.pem
+*.key
+secrets/
+
+# ─────────────────────────────────────────────
+# Python
+# ─────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+pip-wheel-metadata/
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.tox/
+nosetests.xml
+*.log
+
+# ─────────────────────────────────────────────
+# Node / Frontend
+# ─────────────────────────────────────────────
+node_modules/
+frontend/dist/
+frontend/build/
+frontend/.vite/
+frontend/coverage/
+frontend/htmlcov/
+*.tsbuildinfo
+.eslintcache
+.parcel-cache
+.next/
+.nuxt/
+
+# ─────────────────────────────────────────────
+# Docker
+# ─────────────────────────────────────────────
+docker-compose.override.yml
+
+# ─────────────────────────────────────────────
+# IDEs / Editores
+# ─────────────────────────────────────────────
+.vscode/settings.json
+.vscode/launch.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ─────────────────────────────────────────────
+# Playwright
+# ─────────────────────────────────────────────
+backend/playwright-report/
+backend/test-results/
+
+# ─────────────────────────────────────────────
+# Alembic
+# ─────────────────────────────────────────────
+backend/alembic/versions/*.pyc
+
+# ─────────────────────────────────────────────
+# Uploads / Mídia gerada
+# ─────────────────────────────────────────────
+uploads/
+media/
+static/uploads/

@@ -1,0 +1,107 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --cor-primaria: #16a34a;
+    --cor-secundaria: #2563eb;
+    --cor-fundo: #f9fafb;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    @apply bg-gray-50 text-gray-900 font-sans antialiased;
+  }
+
+  /* Scrollbar customizada */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    @apply bg-gray-100;
+  }
+  ::-webkit-scrollbar-thumb {
+    @apply bg-gray-400 rounded-full;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    @apply bg-gray-500;
+  }
+}
+
+@layer components {
+  /* Botões reutilizáveis */
+  .btn-primario {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium 
+           text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors duration-150
+           focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2
+           disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-secundario {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium
+           text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 rounded-lg
+           transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-gray-300
+           disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-perigo {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium
+           text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors duration-150
+           focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2
+           disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  /* Cards */
+  .card {
+    @apply bg-white rounded-xl border border-gray-200 shadow-sm;
+  }
+
+  .card-header {
+    @apply px-6 py-4 border-b border-gray-200;
+  }
+
+  .card-body {
+    @apply p-6;
+  }
+
+  /* Inputs */
+  .input {
+    @apply w-full px-3 py-2 text-sm border border-gray-300 rounded-lg bg-white
+           placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-brand-500
+           focus:border-brand-500 transition-colors duration-150
+           disabled:bg-gray-50 disabled:cursor-not-allowed;
+  }
+
+  .input-erro {
+    @apply border-red-400 focus:ring-red-400 focus:border-red-400;
+  }
+
+  /* Labels de formulário */
+  .label {
+    @apply block text-sm font-medium text-gray-700 mb-1;
+  }
+
+  /* Badges de status */
+  .badge-verde {
+    @apply inline-flex items-center px-2 py-0.5 text-xs font-medium text-green-700 bg-green-100 rounded-full;
+  }
+  .badge-azul {
+    @apply inline-flex items-center px-2 py-0.5 text-xs font-medium text-blue-700 bg-blue-100 rounded-full;
+  }
+  .badge-amarelo {
+    @apply inline-flex items-center px-2 py-0.5 text-xs font-medium text-yellow-700 bg-yellow-100 rounded-full;
+  }
+  .badge-vermelho {
+    @apply inline-flex items-center px-2 py-0.5 text-xs font-medium text-red-700 bg-red-100 rounded-full;
+  }
+  .badge-cinza {
+    @apply inline-flex items-center px-2 py-0.5 text-xs font-medium text-gray-700 bg-gray-100 rounded-full;
+  }
+}

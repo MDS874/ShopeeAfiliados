@@ -1,0 +1,154 @@
+version: "3.9"
+
+networks:
+  afiliadoia_rede:
+    name: afiliadoia_rede
+    driver: bridge
+
+volumes:
+  dados_banco:
+  dados_cache:
+
+services:
+  # ─────────────────────────────────────────────
+  # Backend — FastAPI
+  # ─────────────────────────────────────────────
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: ${REDIS_URL}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JWT_ALGORITHM: ${JWT_ALGORITHM}
+      JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      EVOLUTION_API_BASE_URL: ${EVOLUTION_API_BASE_URL}
+      DOCKER_NETWORK: afiliadoia_rede
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock  # Docker SDK para provisionar instâncias
+    networks:
+      - afiliadoia_rede
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/saude"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Worker Celery
+  # ─────────────────────────────────────────────
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_worker
+    restart: unless-stopped
+    command: celery -A app.worker worker --loglevel=info --concurrency=4
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - afiliadoia_rede
+
+  # ─────────────────────────────────────────────
+  # Agendador APScheduler
+  # ─────────────────────────────────────────────
+  agendador:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_agendador
+    restart: unless-stopped
+    command: python -m app.agendador
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    networks:
+      - afiliadoia_rede
+
+  # ─────────────────────────────────────────────
+  # Frontend React (Nginx)
+  # ─────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    networks:
+      - afiliadoia_rede
+
+  # ─────────────────────────────────────────────
+  # PostgreSQL 15
+  # ─────────────────────────────────────────────
+  banco:
+    image: postgres:15-alpine
+    container_name: afiliadoia_banco
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: afiliadoia
+      POSTGRES_USER: ${DB_USER:-afiliadoia}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-afiliadoia_senha}
+    volumes:
+      - dados_banco:/var/lib/postgresql/data
+    networks:
+      - afiliadoia_rede
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-afiliadoia} -d afiliadoia"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ─────────────────────────────────────────────
+  # Redis 7
+  # ─────────────────────────────────────────────
+  cache:
+    image: redis:7-alpine
+    container_name: afiliadoia_cache
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - dados_cache:/data
+    networks:
+      - afiliadoia_rede
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Nota: Instâncias Evolution API são provisionadas DINAMICAMENTE via Docker SDK
+  # por usuário durante o onboarding. Não entram neste compose como serviços fixos.
+  # Ver: backend/app/modulos/publicador/evolution.py → provisionar_instancia()
