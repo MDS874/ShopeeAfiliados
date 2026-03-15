@@ -1,6 +1,18 @@
 # =============================================================================
-# docker-compose.yml — Produção Oracle Cloud
-# Sobe: Caddy (HTTPS automático) + Scraper Service
+# docker-compose.yml — Produção no servidor (Oracle, VPS, etc)
+# Sobe: Caddy (HTTPS automático via Let's Encrypt) + Scraper Service
+#
+# Estrutura esperada no servidor:
+#   /opt/afiliadoia-scraper/
+#     app/              ← código do scraper
+#     Dockerfile
+#     requirements.txt
+#     deploy/
+#       docker-compose.yml  ← este arquivo
+#       Caddyfile           ← preencha SEU_SUBDOMINIO.duckdns.org
+#       .env                ← copie de .env.example e preencha
+#
+# Para subir:  cd /opt/afiliadoia-scraper/deploy && docker compose up -d --build
 # =============================================================================
 networks:
   scraper_rede:
@@ -9,6 +21,7 @@ networks:
 volumes:
   caddy_data:    # certificados Let's Encrypt (persistidos entre restarts)
   caddy_config:
+  token_data:    # token OAuth2 ML (persistido entre restarts)
 
 services:
 
@@ -32,16 +45,14 @@ services:
   # ── Scraper Service ─────────────────────────────────────────────────────
   scraper:
     build:
-      context: ../             # raiz do microserviço (scp ./scraper → /opt/afiliadoia-scraper)
+      context: ..           # raiz do microserviço (/opt/afiliadoia-scraper)
       dockerfile: Dockerfile
     container_name: afiliadoia_scraper
     restart: unless-stopped
     env_file:
       - .env
-    environment:
-      PORT: 9000
     volumes:
-      - /data:/data             # token ML persistido aqui
+      - token_data:/data    # token ML persistido aqui
     networks:
       - scraper_rede
     healthcheck:

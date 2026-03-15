@@ -70,6 +70,9 @@ services:
     environment:
       SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
       ML_TOKEN_PATH: /data/ml_token.json
+      ML_CLIENT_ID: ${ML_CLIENT_ID:-}
+      ML_CLIENT_SECRET: ${ML_CLIENT_SECRET:-}
+      ML_PUBLIC_URL: ${ML_PUBLIC_URL:-http://localhost:9000}
     volumes:
       - scraper_data:/data
     networks:

@@ -1,23 +1,24 @@
 # =============================================================================
 # Caddyfile — HTTPS automático via Let's Encrypt
 #
-# Substitua SEU_DOMINIO pelo domínio/subdomínio que você configurou
-# apontando para o IP público da VM Oracle.
+# Com DuckDNS (ex: meu-scraper.duckdns.org):
+#   1. Crie sua conta em https://www.duckdns.org
+#   2. Crie um subdomínio (ex: afiliadoia-scraper)
+#   3. Aponte o IP do subdomínio para o IP público do seu servidor
+#   4. Substitua SEU_SUBDOMINIO.duckdns.org abaixo
+#   5. As portas 80 e 443 devem estar abertas no servidor
 #
-# Exemplo: scraper.meusite.com.br
-# Ou use o IP diretamente com Caddy em modo self-signed (não recomendado).
+# Caddy obtém o certificado TLS automaticamente via HTTP-01 challenge.
+# Nenhuma configuração extra é necessária para DuckDNS.
 # =============================================================================
 
-SEU_DOMINIO {
+achadinhosia.duckdns.org {
     # Reverse proxy → scraper na porta 9000 (rede interna Docker)
     reverse_proxy scraper:9000
 
     # Logs de acesso
     log {
-        output file /var/log/caddy/access.log {
-            roll_size 10mb
-            roll_keep 5
-        }
+        output stdout
         format json
     }
 
@@ -30,6 +31,6 @@ SEU_DOMINIO {
 }
 
 # Redirect HTTP → HTTPS
-http://SEU_DOMINIO {
-    redir https://SEU_DOMINIO{uri} permanent
+http://achadinhosia.duckdns.org {
+    redir https://achadinhosia.duckdns.org{uri} permanent
 }
