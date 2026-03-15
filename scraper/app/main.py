@@ -12,9 +12,9 @@ Endpoints protegidos por API Key (header X-API-Key):
   POST /executar               — coleta ofertas e retorna lista bruta
 
 Modos de coleta (/executar):
-  auto — tenta API oficial ML (OAuth2); fallback para web scraping
-  api  — somente API oficial (erro se sem token)
-  web  — somente web scraping (sem OAuth2)
+  auto — API oficial ML via OAuth2 (único modo funcional no servidor)
+  api  — igual a auto
+  web  — DESATIVADO: IP de data center é bloqueado pelo ML
 """
 import logging
 
@@ -24,7 +24,6 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from app.config import obter_configuracoes
-from app.mercado_livre_web import ScraperMercadoLivreWeb
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -154,54 +153,41 @@ async def executar(body: ExecutarRequest, x_api_key: str = Header(default="")):
     ofertas: list[dict] = []
     modo_usado = body.modo
 
-    # ── Tentativa via API oficial ─────────────────────────────────────────────
+    # ── API oficial ML (OAuth2) ───────────────────────────────────────────────
+    # Web scraping desativado temporariamente: IP de data center é bloqueado pelo ML.
+    # Endpoints corretos para afiliados: /highlights/MLB + /sites/MLB/search por categoria.
+    # NÃO usar: /seller-promotions (API de vendedor) nem &discount= (causa 403).
     if body.modo in ("auto", "api"):
         from app.auth_ml import obter_access_token
         from app.mercado_livre_api import ScraperMercadoLivreAPI
 
         token = await obter_access_token()
-        if token:
-            try:
-                async with ScraperMercadoLivreAPI(token) as scraper:
-                    ofertas = await scraper.scraper_ofertas(
-                        categorias=body.categorias,
-                        limite=body.limite,
-                    )
-                modo_usado = "api"
-                logger.info("API ML retornou %s ofertas", len(ofertas))
-            except Exception as exc:
-                logger.warning("API ML falhou: %s — usando fallback web", exc)
-                if body.modo == "api":
-                    raise HTTPException(
-                        status_code=status.HTTP_502_BAD_GATEWAY,
-                        detail=f"API ML falhou: {exc}",
-                    )
-                ofertas = []
-        else:
-            if body.modo == "api":
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Token ML não configurado. Acesse /auth/ml/iniciar para autorizar.",
-                )
-            logger.info("Sem token ML — usando web scraping")
-
-    # ── Fallback / modo web ────────────────────────────────────────────────────
-    if not ofertas and body.modo in ("auto", "web"):
+        if not token:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token ML não configurado. Acesse /auth/ml/iniciar para autorizar.",
+            )
         try:
-            async with ScraperMercadoLivreWeb() as scraper:
+            async with ScraperMercadoLivreAPI(token) as scraper:
                 ofertas = await scraper.scraper_ofertas(
-                    queries=body.queries,
+                    categorias=body.categorias,
                     limite=body.limite,
-                    incluir_ofertas_dia=body.incluir_ofertas_dia,
                 )
-            modo_usado = "web"
-            logger.info("Web scraping retornou %s ofertas", len(ofertas))
+            modo_usado = "api"
+            logger.info("API ML retornou %s ofertas", len(ofertas))
         except Exception as exc:
-            logger.error("Web scraping falhou: %s", exc, exc_info=True)
+            logger.error("API ML falhou: %s", exc, exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Falha no web scraping: {exc}",
+                detail=f"API ML falhou: {exc}",
             )
+
+    elif body.modo == "web":
+        # Web scraping desativado — IP de data center é bloqueado pelo ML
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Modo web desativado: IP de servidor é bloqueado pelo ML. Use modo=api ou modo=auto.",
+        )
 
     logger.info("Coleta concluída modo=%s total=%s", modo_usado, len(ofertas))
 
