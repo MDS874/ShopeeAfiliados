@@ -1,14 +1,20 @@
 """
-Scraper do Mercado Livre via API oficial (OAuth2).
+Scraper do Mercado Livre via API oficial.
 
-Endpoints utilizados (todos públicos com token de usuário autenticado):
-  - GET /highlights/MLB            → itens em destaque patrocinados pelo ML
-  - GET /sites/MLB/search          → busca por categoria
-  - GET /items/{id}                → detalhes do item (opcional)
+Estratégia de autenticação:
+  - Endpoints públicos de catálogo (search, best_sellers) → SEM Authorization header.
+    Enviar o token de um app sem escopo read_catalog causa 403 PA_UNAUTHORIZED_RESULT_FROM_POLICIES.
+  - A OAuth2 do ML é mantida apenas para endpoints que exigem contexto de usuário autenticado.
 
-Endpoints que NÃO usamos (são APIs de VENDEDOR, não de afiliado):
-  - /seller-promotions/...         → gerenciar promoções do PRÓPRIO vendedor
-  - /sites/MLB/search?discount=N   → parâmetro não disponível para todos os apps (403)
+Endpoints utilizados:
+  - GET /sites/MLB/search?sort=best_sellers   → mais vendidos (sem desconto obrigatório)
+  - GET /sites/MLB/search?category=...        → busca pública por categoria
+  - GET /items/{id}                           → detalhes do item (opcional)
+
+Endpoints que NÃO usamos:
+  - GET /highlights/MLB                       → 404 nesta versão da API
+  - /seller-promotions/...                    → API de VENDEDOR, exige PROMOTION_ID de convite
+  - /sites/MLB/search?discount=N              → parâmetro causa 403 em apps sem permissão
 """
 import asyncio
 import logging
@@ -36,54 +42,49 @@ DESCONTO_MINIMO_PCT = 5  # filtro aplicado localmente via original_price
 
 
 class ScraperMercadoLivreAPI:
-    """Coleta ofertas via API oficial do ML usando OAuth2."""
+    """Coleta ofertas via API pública do ML (sem Authorization header nos endpoints de catálogo)."""
 
     def __init__(self, access_token: str) -> None:
         self.access_token = access_token
-        self._cliente: Optional[httpx.AsyncClient] = None
+        # Cliente público — sem Authorization (evita PA_UNAUTHORIZED_RESULT_FROM_POLICIES)
+        self._public: Optional[httpx.AsyncClient] = None
 
     async def __aenter__(self) -> "ScraperMercadoLivreAPI":
-        self._cliente = httpx.AsyncClient(
+        self._public = httpx.AsyncClient(
             base_url=ML_API_BASE,
             timeout=30.0,
-            headers={
-                "Authorization": f"Bearer {self.access_token}",
-                "User-Agent": "AfiliadoIA-Scraper/1.0",
-            },
+            headers={"User-Agent": "AfiliadoIA-Scraper/1.0"},
         )
         return self
 
     async def __aexit__(self, *args) -> None:
-        if self._cliente:
-            await self._cliente.aclose()
+        if self._public:
+            await self._public.aclose()
 
-    # ── Highlights — itens em destaque patrocinados pelo ML ──────────────────
+    # ── Mais vendidos (substitui /highlights/MLB que retorna 404) ────────────
 
-    async def _buscar_highlights(self, limite: int) -> list[dict]:
+    async def _buscar_best_sellers(self, limite: int) -> list[dict]:
         """
-        GET /highlights/MLB
-        Retorna os itens que o próprio ML promove na home e campanhas.
-        Esta é a fonte correta de 'ofertas' para afiliados — sem precisar de
-        PROMOTION_ID de vendedor específico.
+        GET /sites/MLB/search?sort=best_sellers
+        Endpoint público — sem Authorization header.
+        Retorna os itens mais vendidos do ML Brasil, boa fonte de produtos populares.
         """
-        assert self._cliente
+        assert self._public
         try:
-            resp = await self._cliente.get(
-                "/highlights/MLB",
-                params={"limit": min(limite, 50)},
+            resp = await self._public.get(
+                "/sites/MLB/search",
+                params={"sort": "best_sellers", "limit": min(limite, 50)},
             )
             resp.raise_for_status()
-            data = resp.json()
-            # A resposta pode vir em {"content": [...]} ou {"results": [...]}
-            itens = data.get("content") or data.get("results") or []
-            logger.info("Highlights ML: %s itens", len(itens))
-            return itens
+            resultados = resp.json().get("results", [])
+            logger.info("Best sellers MLB: %s itens", len(resultados))
+            return resultados
         except httpx.HTTPStatusError as exc:
-            logger.warning("Highlights ML erro HTTP status=%s body=%s",
+            logger.warning("Best sellers erro HTTP status=%s body=%s",
                            exc.response.status_code, exc.response.text[:300])
             return []
         except httpx.RequestError as exc:
-            logger.warning("Highlights ML erro de rede: %s", exc)
+            logger.warning("Best sellers erro de rede: %s", exc)
             return []
 
     # ── Busca por categoria ───────────────────────────────────────────────────
@@ -91,12 +92,12 @@ class ScraperMercadoLivreAPI:
     async def _buscar_categoria(self, categoria_id: str, limite: int) -> list[dict]:
         """
         GET /sites/MLB/search?category=...&sort=relevance
-        Busca pública — sem parâmetro &discount= que causa 403.
+        Endpoint público — sem Authorization header (evita PA_UNAUTHORIZED_RESULT_FROM_POLICIES).
         O filtro de desconto mínimo é aplicado localmente via original_price.
         """
-        assert self._cliente
+        assert self._public
         try:
-            resp = await self._cliente.get(
+            resp = await self._public.get(
                 "/sites/MLB/search",
                 params={
                     "category": categoria_id,
@@ -169,18 +170,18 @@ class ScraperMercadoLivreAPI:
         categorias: Optional[list[str]] = None,
         limite: int = 50,
     ) -> list[dict]:
-        assert self._cliente
+        assert self._public
         ofertas: list[dict] = []
         ids_vistos: set[str] = set()
 
-        # 1. Highlights — melhor fonte de ofertas reais promovidas pelo ML
-        highlights = await self._buscar_highlights(limite)
-        for item in highlights:
+        # 1. Best sellers do ML (endpoint público, sem auth)
+        best_sellers = await self._buscar_best_sellers(limite)
+        for item in best_sellers:
             norm = self._normalizar(item)
             if norm and norm["id_produto_externo"] not in ids_vistos:
                 ids_vistos.add(norm["id_produto_externo"])
                 ofertas.append(norm)
-        logger.info("Após highlights: %s ofertas", len(ofertas))
+        logger.info("Após best_sellers: %s ofertas", len(ofertas))
 
         # 2. Busca por categorias — complementa com itens com desconto
         cats = categorias or CATEGORIAS_PADRAO
