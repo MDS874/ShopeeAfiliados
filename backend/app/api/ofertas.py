@@ -309,7 +309,7 @@ class ScraperRequest(BaseModel):
     marketplace: str = Field("ml", description="Marketplace: ml (único suportado)")
     queries: list[str] | None = Field(None, description="Termos de busca (None = padrão)")
     limite: int = Field(20, ge=1, le=100, description="Máx ofertas por query")
-    modo: str = Field("web", description="Modo de coleta — atualmente só 'web'")
+    modo: str = Field("auto", description="Modo de coleta: auto | api | web")
     incluir_ofertas_dia: bool = Field(True, description="Incluir página de ofertas do dia do ML")
 
 

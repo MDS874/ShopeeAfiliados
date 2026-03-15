@@ -57,7 +57,6 @@ class ScraperMercadoLivreAPI:
                 params={
                     "category": categoria_id,
                     "sort": "relevance",
-                    "discount": DESCONTO_MINIMO_PCT,
                     "limit": min(limite, 50),
                 },
             )
