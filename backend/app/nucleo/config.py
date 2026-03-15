@@ -4,18 +4,24 @@ Responsabilidade: Configuração centralizada via variáveis de ambiente.
 Usa Pydantic Settings para validação automática e tipagem forte.
 """
 from functools import lru_cache
+from pathlib import Path
 from typing import List
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Procura .env no diretório backend/ e também na raiz do projeto (../)
+_ENV_FILES = tuple(
+    p for p in (Path(".env"), Path("../.env")) if p.exists()
+) or (".env",)
 
 
 class Configuracoes(BaseSettings):
     """Todas as configurações da aplicação lidas do ambiente."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
+        env_file=_ENV_FILES,
+        env_file_encoding="utf-8-sig",  # utf-8-sig ignora BOM automaticamente
         case_sensitive=False,
         extra="ignore",
     )
@@ -52,6 +58,14 @@ class Configuracoes(BaseSettings):
     # ── Google Gemini ─────────────────────────────────────
     gemini_api_key: str
 
+    # ── Mercado Livre OAuth2 ──────────────────────────────
+    ml_client_id: str = ""
+    ml_client_secret: str = ""
+    ml_redirect_uri: str = "https://localhost:8000/auth/ml/callback"
+
+    # ── Scraper Service ───────────────────────────────────
+    scraper_url: str = "http://localhost:9000"    # Chave compartilhada para autenticar chamadas backend→scraper (header X-API-Key)
+    scraper_api_key: str = ""
     # ── Evolution API ─────────────────────────────────────
     evolution_api_base_url: str = "http://localhost:8080"
     docker_network: str = "afiliadoia_rede"

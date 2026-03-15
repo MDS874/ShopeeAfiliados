@@ -264,8 +264,14 @@ async def _publicar_classificacoes_aprovadas(
     if not classificacoes:
         return 0
 
+    # Usar porta dinâmica da instância quando disponível
+    base_url_evolution = (
+        f"http://localhost:{instancia.porta_host}"
+        if instancia.porta_host
+        else _cfg.evolution_api_base_url
+    )
     cliente_evolution = ClienteEvolutionAPI(
-        base_url=_cfg.evolution_api_base_url,
+        base_url=base_url_evolution,
         token=instancia.token_api,
         instancia=f"usuario_{usuario_id}",
     )

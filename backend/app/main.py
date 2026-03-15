@@ -3,6 +3,12 @@ Aplicação FastAPI — AfiliadoIA
 Ponto de entrada principal do backend.
 Configura: CORS, middleware, rotas, eventos de startup/shutdown e documentação.
 """
+import asyncio
+import sys
+
+# Windows: psycopg requer SelectorEventLoop (não ProactorEventLoop)
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 import logging
 from contextlib import asynccontextmanager
 from typing import Any
@@ -121,6 +127,8 @@ def _registrar_rotas(app: FastAPI) -> None:
     from app.api.cobranca import roteador as roteador_cobranca
     from app.api.dashboard import roteador as roteador_dashboard
     from app.api.ofertas import roteador as roteador_ofertas
+    from app.api.admin import roteador as roteador_admin
+    from app.api.whatsapp import roteador as roteador_whatsapp
 
     app.include_router(roteador_auth, prefix="/auth", tags=["Autenticação"])
     app.include_router(roteador_usuarios, prefix="/usuarios", tags=["Usuários"])
@@ -128,6 +136,8 @@ def _registrar_rotas(app: FastAPI) -> None:
     app.include_router(roteador_ofertas, prefix="/ofertas", tags=["Ofertas"])
     app.include_router(roteador_cobranca, prefix="/cobranca", tags=["Cobrança"])
     app.include_router(roteador_dashboard, prefix="/dashboard", tags=["Dashboard"])
+    app.include_router(roteador_admin, prefix="/admin", tags=["Administração"])
+    app.include_router(roteador_whatsapp, prefix="/whatsapp", tags=["WhatsApp"])
 
     # ── Health check ────────────────────────────────────
     @app.get("/saude", tags=["Sistema"], summary="Health check")
@@ -137,3 +147,4 @@ def _registrar_rotas(app: FastAPI) -> None:
 
 # Instância da aplicação
 app = criar_aplicacao()
+

@@ -31,13 +31,13 @@ export default function PaginaLogin() {
     setCarregando(true)
     try {
       const resposta = await autenticacaoServico.login(dados)
-      if (resposta.sucesso && resposta.dados) {
+      if (!resposta.erro && resposta.dados) {
         salvarToken(resposta.dados.access_token)
         const me = await autenticacaoServico.obterUsuarioAtual()
         if (me.dados) salvarUsuario(me.dados)
         navigate('/dashboard')
       } else {
-        toast.error(resposta.mensagem ?? 'Credenciais inválidas')
+        toast.error(resposta.erro ?? 'Credenciais inválidas')
       }
     } catch {
       toast.error('Erro ao fazer login. Tente novamente.')

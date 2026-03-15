@@ -6,15 +6,26 @@ import {
   CreditCard,
   LogOut,
   Bot,
+  Shield,
+  BarChart3,
+  Smartphone,
+  Tag,
 } from 'lucide-react'
 import { useAuthStore } from '../../contextos/authStore'
 import clsx from 'clsx'
 
 const navegacao = [
   { href: '/dashboard', label: 'Dashboard', icone: LayoutDashboard },
-  { href: '/personas', label: 'Personas', icone: Users },
+  { href: '/whatsapp', label: 'WhatsApp', icone: Smartphone },
   { href: '/grupos', label: 'Grupos', icone: MessageSquare },
+  { href: '/personas', label: 'Personas', icone: Bot },
+  { href: '/ofertas', label: 'Ofertas', icone: Tag },
   { href: '/cobranca', label: 'Plano', icone: CreditCard },
+]
+
+const navegacaoAdmin = [
+  { href: '/admin/dashboard', label: 'Gerencial', icone: BarChart3 },
+  { href: '/admin/usuarios', label: 'Usuários', icone: Users },
 ]
 
 export default function LayoutAutenticado() {
@@ -37,7 +48,7 @@ export default function LayoutAutenticado() {
         </div>
 
         {/* Links */}
-        <nav className="flex-1 py-4 px-3 space-y-1">
+        <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
           {navegacao.map(({ href, label, icone: Icone }) => (
             <NavLink
               key={href}
@@ -55,6 +66,34 @@ export default function LayoutAutenticado() {
               {label}
             </NavLink>
           ))}
+
+          {/* Seção Admin */}
+          {usuario?.perfil_admin && (
+            <>
+              <div className="pt-4 pb-1 px-3">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
+                  <Shield className="w-3 h-3" /> Administração
+                </p>
+              </div>
+              {navegacaoAdmin.map(({ href, label, icone: Icone }) => (
+                <NavLink
+                  key={href}
+                  to={href}
+                  className={({ isActive }) =>
+                    clsx(
+                      'flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-colors',
+                      isActive
+                        ? 'bg-amber-50 text-amber-700 font-medium'
+                        : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                    )
+                  }
+                >
+                  <Icone className="w-5 h-5" />
+                  {label}
+                </NavLink>
+              ))}
+            </>
+          )}
         </nav>
 
         {/* Rodapé — usuário */}

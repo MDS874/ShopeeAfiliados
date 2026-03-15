@@ -5,9 +5,20 @@ Importa todos os models SQLAlchemy para que o autogenerate funcione corretamente
 """
 import os
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
+
+# Carregar variáveis do .env (busca em . e ..)
+try:
+    from dotenv import load_dotenv
+    for p in (Path(".env"), Path("../.env")):
+        if p.exists():
+            load_dotenv(p, override=False)
+            break
+except ImportError:
+    pass
 
 # Importar Base e todos os models para autogenerate
 from app.modelos import Base  # noqa: F401 — garante que todos os models são registrados
@@ -31,7 +42,7 @@ if config.config_file_name is not None:
 # URL do banco vem da variável de ambiente (nunca hardcode)
 DATABASE_URL_SYNC = os.getenv(
     "DATABASE_URL_SYNC",
-    "postgresql://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia",
+    "postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia",
 )
 config.set_main_option("sqlalchemy.url", DATABASE_URL_SYNC)
 

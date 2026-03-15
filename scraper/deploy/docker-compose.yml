@@ -1,0 +1,51 @@
+# =============================================================================
+# docker-compose.yml — Produção Oracle Cloud
+# Sobe: Caddy (HTTPS automático) + Scraper Service
+# =============================================================================
+networks:
+  scraper_rede:
+    driver: bridge
+
+volumes:
+  caddy_data:    # certificados Let's Encrypt (persistidos entre restarts)
+  caddy_config:
+
+services:
+
+  # ── Caddy — reverse proxy HTTPS automático ──────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    container_name: scraper_caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - scraper_rede
+    depends_on:
+      - scraper
+
+  # ── Scraper Service ─────────────────────────────────────────────────────
+  scraper:
+    build:
+      context: ../             # raiz do microserviço (scp ./scraper → /opt/afiliadoia-scraper)
+      dockerfile: Dockerfile
+    container_name: afiliadoia_scraper
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: 9000
+    volumes:
+      - /data:/data             # token ML persistido aqui
+    networks:
+      - scraper_rede
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/saude"]
+      interval: 30s
+      timeout: 10s
+      retries: 5

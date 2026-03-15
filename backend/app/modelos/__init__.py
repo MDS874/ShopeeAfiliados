@@ -10,6 +10,7 @@ from app.modelos.instancia_whatsapp import InstanciaWhatsapp, StatusInstancia
 from app.modelos.conta_afiliado import ContaAfiliado, MarketplaceEnum, StatusContaAfiliado
 from app.modelos.persona import Persona
 from app.modelos.grupo_whatsapp import GrupoWhatsapp
+from app.modelos.grupo_pendente import GrupoPendente
 from app.modelos.oferta import Oferta
 from app.modelos.classificacao_ia import ClassificacaoIA
 from app.modelos.publicacao import Publicacao, StatusPublicacao
@@ -23,6 +24,7 @@ __all__ = [
     "ContaAfiliado", "MarketplaceEnum", "StatusContaAfiliado",
     "Persona",
     "GrupoWhatsapp",
+    "GrupoPendente",
     "Oferta",
     "ClassificacaoIA",
     "Publicacao", "StatusPublicacao",

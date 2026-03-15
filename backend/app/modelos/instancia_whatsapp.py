@@ -9,7 +9,7 @@ import enum
 import uuid
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Enum, ForeignKey, String, Text
+from sqlalchemy import Enum, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -53,6 +53,13 @@ class InstanciaWhatsapp(Base, ModeloBase, MixinIsolamentoUsuario):
         comment="ID do container Docker (retornado pelo Docker SDK)",
     )
 
+    porta_host: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        unique=True,
+        nullable=True,
+        comment="Porta publicada no host para acessar a Evolution API do container",
+    )
+
     numero_whatsapp: Mapped[Optional[str]] = mapped_column(
         String(20),
         unique=True,
@@ -67,7 +74,7 @@ class InstanciaWhatsapp(Base, ModeloBase, MixinIsolamentoUsuario):
     )
 
     status: Mapped[StatusInstancia] = mapped_column(
-        Enum(StatusInstancia, name="status_instancia"),
+        Enum(StatusInstancia, name="status_instancia", values_callable=lambda obj: [e.value for e in obj]),
         nullable=False,
         default=StatusInstancia.PENDENTE,
         comment="Estado de conexão: pendente | conectado | desconectado",

@@ -1,13 +1,15 @@
 """
 Módulo: modulos/scraper/mercado_livre.py
 Responsabilidade: Scraper de ofertas do Mercado Livre via API oficial.
-Requer: credenciais do portal de desenvolvedores do ML (https://developers.mercadolivre.com.br)
+Requer: credenciais OAuth2 do portal de desenvolvedores do ML
+        (https://developers.mercadolivre.com.br)
 
 Fluxo:
-  1. Buscar itens com desconto por categoria via ML Search API
-  2. Enriquecer com detalhes do item (preço original, imagens, avaliações)
-  3. Normalizar para o schema da tabela 'ofertas'
-  4. Upsert no banco (chave: marketplace + id_produto_externo)
+  1. Obter access_token via OAuth2 (gerenciado por ml_auth.py)
+  2. Buscar itens com desconto por categoria via ML Search API
+  3. Enriquecer com detalhes do item (preço original, imagens, avaliações)
+  4. Normalizar para o schema da tabela 'ofertas'
+  5. Upsert no banco (chave: marketplace + id_produto_externo)
 """
 import asyncio
 import logging
@@ -42,9 +44,9 @@ DESCONTO_MINIMO_PCT = 10
 
 class ScraperMercadoLivre:
     """
-    Scraper para o Mercado Livre usando a API oficial (sem OAuth para leitura pública).
-    Para acessar a API de Ofertas oficiais, um access_token de afiliado é opcional —
-    a busca pública `/sites/MLB/search` é aberta.
+    Scraper para o Mercado Livre usando a API oficial com OAuth2.
+    O access_token é obtido automaticamente via ml_auth.py.
+    Se não houver token, tenta sem autenticação (pode falhar com 403).
 
     Documentação:
       - https://developers.mercadolivre.com.br/pt_br/itens-e-busca
@@ -56,6 +58,21 @@ class ScraperMercadoLivre:
         self._cliente: Optional[httpx.AsyncClient] = None
 
     async def __aenter__(self) -> "ScraperMercadoLivre":
+        # Auto-obter token se não fornecido
+        if not self.access_token:
+            try:
+                from app.modulos.scraper.ml_auth import obter_access_token
+                self.access_token = await obter_access_token()
+                if self.access_token:
+                    logger.info("Token OAuth2 ML obtido automaticamente")
+                else:
+                    logger.warning(
+                        "Nenhum token ML disponível. "
+                        "Configure ML_CLIENT_ID/ML_CLIENT_SECRET no .env e autorize via /ofertas/ml/auth-url"
+                    )
+            except Exception as exc:
+                logger.warning(f"Falha ao obter token ML: {exc}")
+
         headers: dict = {"User-Agent": "AfiliadoIA/1.0"}
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"

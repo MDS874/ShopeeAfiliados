@@ -80,3 +80,21 @@ async def obter_usuario_atual(
 
 # Alias tipado para uso nos endpoints
 UsuarioAtual = Annotated["object", Depends(obter_usuario_atual)]
+
+
+async def exigir_admin(
+    usuario: Annotated["object", Depends(obter_usuario_atual)],
+):
+    """
+    Dependência que exige que o usuário autenticado seja administrador.
+    Lança HTTP 403 se ``perfil_admin`` for False.
+    """
+    if not getattr(usuario, "perfil_admin", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Acesso restrito a administradores.",
+        )
+    return usuario
+
+
+AdminAtual = Annotated["object", Depends(exigir_admin)]

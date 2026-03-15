@@ -64,6 +64,7 @@ class UsuarioResposta(BaseModel):
     nome: str
     email: str
     status: str
+    perfil_admin: bool = False
     plano: Optional[PlanoResumido]
     trial_expira_em: Optional[datetime]
     em_trial: bool

@@ -1,0 +1,35 @@
+# =============================================================================
+# Caddyfile — HTTPS automático via Let's Encrypt
+#
+# Substitua SEU_DOMINIO pelo domínio/subdomínio que você configurou
+# apontando para o IP público da VM Oracle.
+#
+# Exemplo: scraper.meusite.com.br
+# Ou use o IP diretamente com Caddy em modo self-signed (não recomendado).
+# =============================================================================
+
+SEU_DOMINIO {
+    # Reverse proxy → scraper na porta 9000 (rede interna Docker)
+    reverse_proxy scraper:9000
+
+    # Logs de acesso
+    log {
+        output file /var/log/caddy/access.log {
+            roll_size 10mb
+            roll_keep 5
+        }
+        format json
+    }
+
+    # Cabeçalhos de segurança
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options    "nosniff"
+        X-Frame-Options           "DENY"
+    }
+}
+
+# Redirect HTTP → HTTPS
+http://SEU_DOMINIO {
+    redir https://SEU_DOMINIO{uri} permanent
+}

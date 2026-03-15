@@ -81,7 +81,7 @@ class Usuario(Base, ModeloBase):
     )
 
     status: Mapped[StatusUsuario] = mapped_column(
-        Enum(StatusUsuario, name="status_usuario"),
+        Enum(StatusUsuario, name="status_usuario", values_callable=lambda obj: [e.value for e in obj]),
         nullable=False,
         default=StatusUsuario.ATIVO,
         comment="Status da conta: ativo | suspenso | cancelado",

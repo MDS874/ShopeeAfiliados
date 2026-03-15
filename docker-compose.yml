@@ -1,5 +1,3 @@
-version: "3.9"
-
 networks:
   afiliadoia_rede:
     name: afiliadoia_rede
@@ -8,6 +6,7 @@ networks:
 volumes:
   dados_banco:
   dados_cache:
+  scraper_data:
 
 services:
   # ─────────────────────────────────────────────
@@ -26,11 +25,14 @@ services:
         condition: service_healthy
       cache:
         condition: service_healthy
+      scraper:
+        condition: service_healthy
     env_file:
       - .env
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
+      DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
+      DATABASE_URL_SYNC: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
+      REDIS_URL: redis://cache:6379/0
       GEMINI_API_KEY: ${GEMINI_API_KEY}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET}
@@ -42,6 +44,8 @@ services:
       EVOLUTION_API_BASE_URL: ${EVOLUTION_API_BASE_URL}
       DOCKER_NETWORK: afiliadoia_rede
       ADMIN_EMAIL: ${ADMIN_EMAIL}
+      SCRAPER_URL: http://scraper:9000
+      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock  # Docker SDK para provisionar instâncias
     networks:
@@ -49,6 +53,30 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/saude"]
       interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Scraper Service
+  # ─────────────────────────────────────────────
+  scraper:
+    build:
+      context: ./scraper
+      dockerfile: Dockerfile
+    container_name: afiliadoia_scraper
+    restart: unless-stopped
+    ports:
+      - "9000:9000"
+    environment:
+      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
+      ML_TOKEN_PATH: /data/ml_token.json
+    volumes:
+      - scraper_data:/data
+    networks:
+      - afiliadoia_rede
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/saude"]
+      interval: 20s
       timeout: 10s
       retries: 5
 
@@ -117,6 +145,8 @@ services:
     image: postgres:15-alpine
     container_name: afiliadoia_banco
     restart: unless-stopped
+    ports:
+      - "5433:5432"
     environment:
       POSTGRES_DB: afiliadoia
       POSTGRES_USER: ${DB_USER:-afiliadoia}
@@ -138,6 +168,8 @@ services:
     image: redis:7-alpine
     container_name: afiliadoia_cache
     restart: unless-stopped
+    ports:
+      - "6379:6379"
     command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
     volumes:
       - dados_cache:/data

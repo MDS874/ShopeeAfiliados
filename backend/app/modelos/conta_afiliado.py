@@ -54,7 +54,7 @@ class ContaAfiliado(Base, ModeloBase, MixinIsolamentoUsuario):
     )
 
     marketplace: Mapped[MarketplaceEnum] = mapped_column(
-        Enum(MarketplaceEnum, name="marketplace_enum"),
+        Enum(MarketplaceEnum, name="marketplace_enum", values_callable=lambda obj: [e.value for e in obj]),
         nullable=False,
         comment="Plataforma: ml | amazon | shopee",
     )
@@ -76,7 +76,7 @@ class ContaAfiliado(Base, ModeloBase, MixinIsolamentoUsuario):
     )
 
     status: Mapped[StatusContaAfiliado] = mapped_column(
-        Enum(StatusContaAfiliado, name="status_conta_afiliado"),
+        Enum(StatusContaAfiliado, name="status_conta_afiliado", values_callable=lambda obj: [e.value for e in obj]),
         nullable=False,
         default=StatusContaAfiliado.ATIVO,
         comment="Status: ativo | expirado | invalido",

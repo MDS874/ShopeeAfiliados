@@ -14,10 +14,29 @@ from app.nucleo.banco import obter_sessao
 from app.nucleo.dependencias import obter_usuario_atual
 from app.nucleo.seguranca import hashear_senha, verificar_senha
 from app.esquemas.comum import RespostaBase
-from app.esquemas.usuario import LimitePlanoResposta, UsuarioAtualizar, UsuarioResposta
+from app.esquemas.usuario import LimitePlanoResposta, PlanoResumido, UsuarioAtualizar, UsuarioResposta
 
 roteador = APIRouter()
 logger = logging.getLogger("afiliadoia.usuarios")
+
+
+@roteador.get(
+    "/planos",
+    response_model=RespostaBase[list[PlanoResumido]],
+    summary="Listar planos disponíveis",
+)
+async def listar_planos(
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+):
+    """Retorna todos os planos ativos, ordenados por preço."""
+    from app.modelos.plano import Plano
+
+    resultado = await sessao.execute(
+        select(Plano).where(Plano.ativo == True).order_by(Plano.preco_mensal)
+    )
+    planos = resultado.scalars().all()
+    dados = [PlanoResumido.model_validate(p) for p in planos]
+    return RespostaBase.sucesso(dados)
 
 
 @roteador.get(

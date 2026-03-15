@@ -39,14 +39,14 @@ export default function PaginaRegistro() {
     setCarregando(true)
     try {
       const resposta = await autenticacaoServico.registrar({ nome, email, senha })
-      if (resposta.sucesso && resposta.dados) {
+      if (!resposta.erro && resposta.dados) {
         salvarToken(resposta.dados.access_token)
         const me = await autenticacaoServico.obterUsuarioAtual()
         if (me.dados) salvarUsuario(me.dados)
         toast.success('Conta criada! Bem-vindo ao AfiliadoIA 🎉')
         navigate('/dashboard')
       } else {
-        toast.error(resposta.mensagem ?? 'Erro ao criar conta')
+        toast.error(resposta.erro ?? 'Erro ao criar conta')
       }
     } catch {
       toast.error('Erro inesperado. Tente novamente.')

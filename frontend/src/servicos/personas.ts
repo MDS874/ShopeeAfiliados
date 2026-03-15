@@ -10,9 +10,9 @@ import type {
 } from '../tipos'
 
 export const personasServico = {
-  async listar(pagina = 1, tamanho = 20): Promise<RespostaPaginada<PersonaResposta>> {
-    const { data } = await api.get<RespostaPaginada<PersonaResposta>>('/personas/', {
-      params: { pagina, tamanho },
+  async listar(pagina = 1, por_pagina = 20): Promise<RespostaPaginada<PersonaResposta>> {
+    const { data } = await api.get<RespostaPaginada<PersonaResposta>>('/personas', {
+      params: { pagina, por_pagina },
     })
     return data
   },
@@ -23,7 +23,7 @@ export const personasServico = {
   },
 
   async criar(dados: PersonaCriar): Promise<RespostaBase<PersonaResposta>> {
-    const { data } = await api.post<RespostaBase<PersonaResposta>>('/personas/', dados)
+    const { data } = await api.post<RespostaBase<PersonaResposta>>('/personas', dados)
     return data
   },
 

@@ -88,3 +88,6 @@ backend/alembic/versions/*.pyc
 uploads/
 media/
 static/uploads/
+
+# ML OAuth token cache
+.ml_token_cache.json

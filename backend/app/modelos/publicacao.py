@@ -83,7 +83,7 @@ class Publicacao(Base, ModeloBase):
     )
 
     status: Mapped[StatusPublicacao] = mapped_column(
-        Enum(StatusPublicacao, name="status_publicacao"),
+        Enum(StatusPublicacao, name="status_publicacao", values_callable=lambda obj: [e.value for e in obj]),
         nullable=False,
         default=StatusPublicacao.PENDENTE,
         comment="Estado do envio: pendente | enviado | falhou",

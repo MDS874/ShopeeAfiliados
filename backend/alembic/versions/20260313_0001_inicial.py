@@ -20,13 +20,27 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # ─────────────────────────────────────────────────────────────────────
-    # Enums PostgreSQL
+    # Enums PostgreSQL — criados explicitamente antes das tabelas
     # ─────────────────────────────────────────────────────────────────────
-    op.execute("CREATE TYPE status_usuario AS ENUM ('ativo', 'suspenso', 'cancelado')")
-    op.execute("CREATE TYPE status_instancia AS ENUM ('pendente', 'conectado', 'desconectado')")
-    op.execute("CREATE TYPE marketplace_enum AS ENUM ('ml', 'amazon', 'shopee')")
-    op.execute("CREATE TYPE status_conta_afiliado AS ENUM ('ativo', 'expirado', 'invalido')")
-    op.execute("CREATE TYPE status_publicacao AS ENUM ('pendente', 'enviado', 'falhou')")
+    _status_usuario = postgresql.ENUM(
+        "ativo", "suspenso", "cancelado", name="status_usuario", create_type=False
+    )
+    _status_instancia = postgresql.ENUM(
+        "pendente", "conectado", "desconectado", name="status_instancia", create_type=False
+    )
+    _marketplace_enum = postgresql.ENUM(
+        "ml", "amazon", "shopee", name="marketplace_enum", create_type=False
+    )
+    _status_conta_afiliado = postgresql.ENUM(
+        "ativo", "expirado", "invalido", name="status_conta_afiliado", create_type=False
+    )
+    _status_publicacao = postgresql.ENUM(
+        "pendente", "enviado", "falhou", name="status_publicacao", create_type=False
+    )
+
+    # Criar tipos (idempotente)
+    for t in (_status_usuario, _status_instancia, _marketplace_enum, _status_conta_afiliado, _status_publicacao):
+        t.create(op.get_bind(), checkfirst=True)
 
     # ─────────────────────────────────────────────────────────────────────
     # Tabela: planos
@@ -75,7 +89,7 @@ def upgrade() -> None:
         sa.Column("stripe_assinatura_id", sa.String(255), unique=True, nullable=True),
         sa.Column(
             "status",
-            sa.Enum("ativo", "suspenso", "cancelado", name="status_usuario", create_type=False),
+            _status_usuario,
             nullable=False,
             server_default="ativo",
         ),
@@ -110,7 +124,7 @@ def upgrade() -> None:
         sa.Column("token_api", sa.Text, nullable=False),
         sa.Column(
             "status",
-            sa.Enum("pendente", "conectado", "desconectado", name="status_instancia", create_type=False),
+            _status_instancia,
             nullable=False,
             server_default="pendente",
         ),
@@ -137,14 +151,14 @@ def upgrade() -> None:
         ),
         sa.Column(
             "marketplace",
-            sa.Enum("ml", "amazon", "shopee", name="marketplace_enum", create_type=False),
+            _marketplace_enum,
             nullable=False,
         ),
         sa.Column("id_afiliado", sa.String(255), nullable=False),
         sa.Column("credenciais", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column(
             "status",
-            sa.Enum("ativo", "expirado", "invalido", name="status_conta_afiliado", create_type=False),
+            _status_conta_afiliado,
             nullable=False,
             server_default="ativo",
         ),
@@ -220,7 +234,7 @@ def upgrade() -> None:
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True, nullable=False),
         sa.Column(
             "marketplace",
-            sa.Enum("ml", "amazon", "shopee", name="marketplace_enum", create_type=False),
+            _marketplace_enum,
             nullable=False,
         ),
         sa.Column("id_produto_externo", sa.String(255), nullable=False),
@@ -311,7 +325,7 @@ def upgrade() -> None:
         sa.Column("link_afiliado", sa.Text, nullable=False),
         sa.Column(
             "status",
-            sa.Enum("pendente", "enviado", "falhou", name="status_publicacao", create_type=False),
+            _status_publicacao,
             nullable=False,
             server_default="pendente",
         ),

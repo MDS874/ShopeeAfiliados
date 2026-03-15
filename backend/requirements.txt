@@ -11,8 +11,7 @@ uvicorn[standard]==0.30.1
 # Banco de Dados
 sqlalchemy==2.0.30
 alembic==1.13.1
-asyncpg==0.29.0          # Driver async PostgreSQL
-psycopg2-binary==2.9.9   # Driver sync (Alembic migrations)
+psycopg[binary]>=3.1.19  # Driver PostgreSQL (async + sync)
 
 # Validação e Configuração
 pydantic==2.7.1

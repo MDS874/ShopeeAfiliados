@@ -10,7 +10,7 @@ import enum
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, Enum, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -34,6 +34,7 @@ class Oferta(Base, ModeloBase):
     )
 
     marketplace: Mapped[MarketplaceEnum] = mapped_column(
+        Enum(MarketplaceEnum, name="marketplace_enum", values_callable=lambda obj: [e.value for e in obj], create_type=False),
         nullable=False,
         index=True,
         comment="Origem da oferta: ml | amazon | shopee",

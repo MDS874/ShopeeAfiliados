@@ -46,15 +46,15 @@ async def obter_sessao() -> AsyncGenerator[AsyncSession, None]:
     Dependência injetada nos endpoints FastAPI.
     Garante que a sessão é fechada ao fim de cada request.
     """
-    async with FabricaSessaoAsync() as sessao:
-        try:
-            yield sessao
-            await sessao.commit()
-        except Exception:
-            await sessao.rollback()
-            raise
-        finally:
-            await sessao.close()
+    sessao = FabricaSessaoAsync()
+    try:
+        yield sessao
+        await sessao.commit()
+    except Exception:
+        await sessao.rollback()
+        raise
+    finally:
+        await sessao.close()
 
 
 # ── Dependência síncrona (uso interno / scripts) ──────────────────────────────
@@ -69,3 +69,4 @@ def obter_sessao_sync() -> Session:
         raise
     finally:
         sessao.close()
+

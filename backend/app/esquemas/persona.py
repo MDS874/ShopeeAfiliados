@@ -49,7 +49,6 @@ class PersonaResposta(BaseModel):
 
 class GrupoCriar(BaseModel):
     """Input para vincular grupo WhatsApp a uma persona."""
-    persona_id: uuid.UUID
     id_grupo_whatsapp: str = Field(min_length=5, max_length=255)
     nome: str = Field(min_length=2, max_length=200)
     membros_estimados: Optional[int] = Field(None, ge=0)

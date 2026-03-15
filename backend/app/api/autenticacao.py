@@ -104,6 +104,10 @@ async def registrar(
     )
 
     # 4. Criar usuário
+    from app.nucleo.config import obter_configuracoes as _cfg_fn
+    _cfg_reg = _cfg_fn()
+    eh_admin = bool(_cfg_reg.admin_email and dados.email.lower() == _cfg_reg.admin_email.lower())
+
     novo_usuario = Usuario(
         nome=dados.nome,
         email=dados.email,
@@ -111,6 +115,7 @@ async def registrar(
         plano_id=plano.id,
         status=StatusUsuario.ATIVO,
         trial_expira_em=trial_expira,
+        perfil_admin=eh_admin,
     )
     sessao.add(novo_usuario)
     await sessao.commit()

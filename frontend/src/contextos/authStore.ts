@@ -1,6 +1,7 @@
 /**
  * Zustand store de autenticação.
- * Persiste token no localStorage para manter sessão entre recarregamentos.
+ * Persiste token, autenticado e usuario no localStorage.
+ * Expõe _hasHydrated para que a UI aguarde a reidratação antes de avaliar rotas.
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -10,9 +11,12 @@ interface AuthState {
   token: string | null
   usuario: UsuarioResposta | null
   autenticado: boolean
+  /** true depois que o persist terminou de ler o localStorage */
+  _hasHydrated: boolean
   salvarToken: (token: string) => void
   salvarUsuario: (usuario: UsuarioResposta) => void
   logout: () => void
+  setHasHydrated: (v: boolean) => void
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -21,6 +25,7 @@ export const useAuthStore = create<AuthState>()(
       token: null,
       usuario: null,
       autenticado: false,
+      _hasHydrated: false,
 
       salvarToken(token) {
         set({ token, autenticado: true })
@@ -33,11 +38,21 @@ export const useAuthStore = create<AuthState>()(
       logout() {
         set({ token: null, usuario: null, autenticado: false })
       },
+
+      setHasHydrated(v) {
+        set({ _hasHydrated: v })
+      },
     }),
     {
       name: 'afiliadoia-auth',
-      // Persiste apenas o token — dados do usuário são recarregados on mount
-      partialize: (state) => ({ token: state.token, autenticado: state.autenticado }),
+      partialize: (state) => ({
+        token: state.token,
+        autenticado: state.autenticado,
+        usuario: state.usuario,
+      }),
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true)
+      },
     },
   ),
 )
