@@ -6,9 +6,22 @@ networks:
 volumes:
   dados_banco:
   dados_cache:
-  scraper_data:
 
 services:
+  # ─────────────────────────────────────────────
+  # Evolution API Custom Image Builder
+  # Gera a imagem evolution-api-custom:v2.3.7 (Node 20 + app v2.3.7)
+  # Não sobe como container — só provê a imagem para o Docker SDK.
+  # ─────────────────────────────────────────────
+  evolution-builder:
+    build:
+      context: ./evolution-custom
+      dockerfile: Dockerfile
+    image: evolution-api-custom:v2.3.7
+    profiles:
+      - builder   # não sobe com docker-compose up por padrão
+    command: echo "Imagem evolution-api-custom:v2.3.7 construída com sucesso."
+
   # ─────────────────────────────────────────────
   # Backend — FastAPI
   # ─────────────────────────────────────────────
@@ -24,8 +37,6 @@ services:
       banco:
         condition: service_healthy
       cache:
-        condition: service_healthy
-      scraper:
         condition: service_healthy
     env_file:
       - .env
@@ -44,8 +55,6 @@ services:
       EVOLUTION_API_BASE_URL: ${EVOLUTION_API_BASE_URL}
       DOCKER_NETWORK: afiliadoia_rede
       ADMIN_EMAIL: ${ADMIN_EMAIL}
-      SCRAPER_URL: http://scraper:9000
-      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock  # Docker SDK para provisionar instâncias
     networks:
@@ -57,42 +66,15 @@ services:
       retries: 5
 
   # ─────────────────────────────────────────────
-  # Scraper Service
+  # Worker Shopee — Scraping de Marketplaces
   # ─────────────────────────────────────────────
-  scraper:
-    build:
-      context: ./scraper
-      dockerfile: Dockerfile
-    container_name: afiliadoia_scraper
-    restart: unless-stopped
-    ports:
-      - "9000:9000"
-    environment:
-      SCRAPER_API_KEY: ${SCRAPER_API_KEY:-}
-      ML_TOKEN_PATH: /data/ml_token.json
-      ML_CLIENT_ID: ${ML_CLIENT_ID:-}
-      ML_CLIENT_SECRET: ${ML_CLIENT_SECRET:-}
-      ML_PUBLIC_URL: ${ML_PUBLIC_URL:-http://localhost:9000}
-    volumes:
-      - scraper_data:/data
-    networks:
-      - afiliadoia_rede
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/saude"]
-      interval: 20s
-      timeout: 10s
-      retries: 5
-
-  # ─────────────────────────────────────────────
-  # Worker Celery
-  # ─────────────────────────────────────────────
-  worker:
+  worker_shopee:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: afiliadoia_worker
+    container_name: afiliadoia_worker_shopee
     restart: unless-stopped
-    command: celery -A app.worker worker --loglevel=info --concurrency=4
+    command: celery -A app.workers worker -Q queue_shopee -n worker_shopee@%h --loglevel=info --concurrency=2
     depends_on:
       banco:
         condition: service_healthy
@@ -100,13 +82,138 @@ services:
         condition: service_healthy
     env_file:
       - .env
+    environment:
+      C_FORCE_ROOT: "true"
+      CELERY_BROKER_URL: redis://cache:6379/1
+      CELERY_RESULT_BACKEND: redis://cache:6379/2
+      DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - afiliadoia_rede
 
   # ─────────────────────────────────────────────
-  # Agendador APScheduler
+  # Worker IA Gemini — Classificação com IA
+  # ─────────────────────────────────────────────
+  worker_ai:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_worker_ai
+    restart: unless-stopped
+    command: celery -A app.workers worker -Q queue_ai -n worker_ai@%h --loglevel=info --concurrency=4
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      C_FORCE_ROOT: "true"
+      CELERY_BROKER_URL: redis://cache:6379/1
+      CELERY_RESULT_BACKEND: redis://cache:6379/2
+      DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+    networks:
+      - afiliadoia_rede
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+
+  # ─────────────────────────────────────────────
+  # Worker WhatsApp — Envio e Grupos
+  # ─────────────────────────────────────────────
+  worker_whatsapp:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_worker_whatsapp
+    restart: unless-stopped
+    command: celery -A app.workers worker -Q queue_whatsapp -n worker_whatsapp@%h --loglevel=info --concurrency=3 --max-tasks-per-child=50
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      C_FORCE_ROOT: "true"
+      CELERY_BROKER_URL: redis://cache:6379/1
+      CELERY_RESULT_BACKEND: redis://cache:6379/2
+      DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - afiliadoia_rede
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+
+  # ─────────────────────────────────────────────
+  # Worker Geral — Tarefas Administrativas
+  # ─────────────────────────────────────────────
+  worker_geral:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_worker_geral
+    restart: unless-stopped
+    command: celery -A app.workers worker -Q default -n worker_geral@%h --loglevel=info --concurrency=2
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      C_FORCE_ROOT: "true"
+      CELERY_BROKER_URL: redis://cache:6379/1
+      CELERY_RESULT_BACKEND: redis://cache:6379/2
+      DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+    networks:
+      - afiliadoia_rede
+
+  # ─────────────────────────────────────────────
+  # Smart Queue — Classificação e Enfileiramento
+  # Pré-processa produtos Shopee: classifica via Gemini, calcula score
+  # e alimenta send_queue para o worker_whatsapp enviar.
+  # Roda em loop (--daemon) a cada 60 s. concurrency=1 → sem race condition.
+  # ─────────────────────────────────────────────
+  worker_smart_queue:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: afiliadoia_worker_smart_queue
+    restart: unless-stopped
+    command: python smart_queue.py --daemon
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # URL direta para psycopg2 (sem sufixo +psycopg)
+      DATABASE_URL_SYNC: postgresql://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+    networks:
+      - afiliadoia_rede
+
+  # ─────────────────────────────────────────────
+  # Agendador APScheduler (Refatorado)
   # ─────────────────────────────────────────────
   agendador:
     build:
@@ -114,14 +221,25 @@ services:
       dockerfile: Dockerfile
     container_name: afiliadoia_agendador
     restart: unless-stopped
-    command: python -m app.agendador
+    command: python -m app.agendador_refatorado
     depends_on:
       banco:
         condition: service_healthy
       cache:
         condition: service_healthy
+      worker_shopee:
+        condition: service_started
+      worker_ai:
+        condition: service_started
+      worker_whatsapp:
+        condition: service_started
+      worker_geral:
+        condition: service_started
     env_file:
       - .env
+    environment:
+      CELERY_BROKER_URL: redis://cache:6379/1
+      DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
     networks:
       - afiliadoia_rede
 

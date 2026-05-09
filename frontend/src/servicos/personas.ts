@@ -10,8 +10,8 @@ import type {
 } from '../tipos'
 
 export const personasServico = {
-  async listar(pagina = 1, por_pagina = 20): Promise<RespostaPaginada<PersonaResposta>> {
-    const { data } = await api.get<RespostaPaginada<PersonaResposta>>('/personas', {
+  async listar(pagina = 1, por_pagina = 20): Promise<RespostaBase<RespostaPaginada<PersonaResposta>>> {
+    const { data } = await api.get<RespostaBase<RespostaPaginada<PersonaResposta>>>('/personas', {
       params: { pagina, por_pagina },
     })
     return data
@@ -58,6 +58,25 @@ export const personasServico = {
     const { data } = await api.delete<RespostaBase<null>>(
       `/personas/${personaId}/grupos/${grupoId}`,
     )
+    return data
+  },
+
+  // ── IA: identificar categorias Shopee ─────────────────────────────
+
+  async identificarCategorias(dados: {
+    nome: string
+    descricao_perfil: string
+    categorias_interesse: string[]
+    tom_de_voz: string
+  }): Promise<RespostaBase<{
+    category_ids: number[]
+    total: number
+    categorias_l1: string[]
+    subcategorias_l2: string[]
+    niveis3_l3: string[]
+  }>> {
+    // Timeout estendido: 3 chamadas Gemini (L1→L2→L3) podem levar 60-90s
+    const { data } = await api.post('/personas/identificar-categorias', dados, { timeout: 120_000 })
     return data
   },
 }

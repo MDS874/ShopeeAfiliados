@@ -1,600 +1,626 @@
-/**
- * Página de Ofertas — visualização das ofertas coletadas pelo scraper.
- * Permite filtrar, ordenar, ver estatísticas e disparar scraping manual.
- */
-import { useEffect, useState, useCallback } from 'react'
+﻿import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Search,
-  Loader2,
-  AlertCircle,
-  ExternalLink,
-  Star,
-  TrendingDown,
-  Package,
-  Play,
-  RefreshCw,
-  ShoppingCart,
-  BarChart3,
+  ArrowUpDown,
+  BookmarkCheck,
+  BookmarkPlus,
+  CalendarDays,
+  ChevronDown,
   Clock,
+  ExternalLink,
   Filter,
-  ChevronLeft,
-  ChevronRight,
-  Image as ImageIcon,
+  Loader2,
+  Search,
+  Send,
+  ShoppingCart,
+  Star,
+  TrendingUp,
+  X,
 } from 'lucide-react'
-import { ofertasServico } from '../servicos/ofertas'
-import type { OfertaResposta, OfertasStats } from '../tipos'
 import toast from 'react-hot-toast'
 
-const MARKETPLACES = [
-  { value: '', label: 'Todos' },
-  { value: 'ml', label: 'Mercado Livre' },
-  { value: 'amazon', label: 'Amazon' },
-  { value: 'shopee', label: 'Shopee' },
-]
+import { shopeeServico } from '../servicos/shopee'
+import type {
+  ProdutoComAnalisesResposta,
+  StatusProdutoShopee,
+} from '../tipos'
 
-const ORDENACOES = [
-  { value: 'recente', label: 'Mais recentes' },
-  { value: 'desconto', label: 'Maior desconto' },
-  { value: 'preco_asc', label: 'Menor preço' },
-  { value: 'preco_desc', label: 'Maior preço' },
-  { value: 'avaliacao', label: 'Melhor avaliação' },
-]
-
-function formatarPreco(valor: number): string {
-  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+function formatarMoeda(v: number | null | undefined): string {
+  if (v == null || Number.isNaN(v)) return '-'
+  return v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 }
 
-function formatarData(iso: string): string {
-  return new Date(iso).toLocaleString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+const LABEL_ORIGEM: Record<string, string> = {
+  api: 'API automática',
+  monitoramento: 'Monitoramento',
+  manual: 'Manual',
 }
 
-function BadgeMarketplace({ marketplace }: { marketplace: string }) {
-  const cores: Record<string, string> = {
-    ml: 'bg-yellow-100 text-yellow-800',
-    amazon: 'bg-orange-100 text-orange-800',
-    shopee: 'bg-red-100 text-red-800',
-  }
-  const nomes: Record<string, string> = {
-    ml: 'Mercado Livre',
-    amazon: 'Amazon',
-    shopee: 'Shopee',
-  }
-  return (
-    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full ${cores[marketplace] ?? 'bg-gray-100 text-gray-600'}`}>
-      {nomes[marketplace] ?? marketplace}
-    </span>
-  )
+const COR_ORIGEM: Record<string, string> = {
+  api: 'bg-blue-100 text-blue-700',
+  monitoramento: 'bg-purple-100 text-purple-700',
+  manual: 'bg-amber-100 text-amber-700',
 }
 
-function ImagemOferta({ src, alt }: { src: string | null; alt: string }) {
-  const [erro, setErro] = useState(false)
-  const [carregando, setCarregando] = useState(!!src)
+const COR_STATUS: Record<string, string> = {
+  pendente: 'bg-yellow-100 text-yellow-700',
+  aprovado: 'bg-green-100 text-green-700',
+  rejeitado: 'bg-red-100 text-red-700',
+  enviado: 'bg-blue-100 text-blue-700',
+}
 
-  if (!src || erro) {
-    return (
-      <div className="flex flex-col items-center justify-center text-gray-300 w-full h-full">
-        <ImageIcon className="w-10 h-10" />
-        <span className="text-xs mt-1">Sem imagem</span>
-      </div>
+interface FiltrosState {
+  origem: string
+  loja: string
+  status: string
+  categorias: string[]
+  comissao_min_pct: string
+  comissao_min_brl: string
+  data_de: string
+  data_ate: string
+  ordenar_por: string
+  ordem: string
+}
+
+const FILTROS_VAZIO: FiltrosState = {
+  origem: '',
+  loja: '',
+  status: '',
+  categorias: [],
+  comissao_min_pct: '',
+  comissao_min_brl: '',
+  data_de: '',
+  data_ate: '',
+  ordenar_por: 'buscado_em',
+  ordem: 'desc',
+}
+
+function SeletorCategorias({
+  opcoes,
+  selecionados,
+  onChange,
+}: {
+  opcoes: string[]
+  selecionados: string[]
+  onChange: (v: string[]) => void
+}) {
+  const [aberto, setAberto] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!aberto) return
+    function handle(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setAberto(false)
+    }
+    document.addEventListener('mousedown', handle)
+    return () => document.removeEventListener('mousedown', handle)
+  }, [aberto])
+
+  function toggle(cat: string) {
+    onChange(
+      selecionados.includes(cat)
+        ? selecionados.filter((c) => c !== cat)
+        : [...selecionados, cat],
     )
   }
 
+  const label =
+    selecionados.length === 0
+      ? 'Categoria'
+      : selecionados.length === 1
+        ? selecionados[0]
+        : `${selecionados.length} categorias`
+
   return (
-    <>
-      {carregando && (
-        <div className="absolute inset-0 flex items-center justify-center">
-          <Loader2 className="w-6 h-6 text-gray-300 animate-spin" />
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setAberto((v) => !v)}
+        className="input w-44 text-left flex items-center justify-between gap-1"
+      >
+        <span className="truncate text-sm text-gray-700">{label}</span>
+        <ChevronDown className="w-3.5 h-3.5 shrink-0 text-gray-400" />
+      </button>
+      {aberto && (
+        <div className="absolute z-50 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-60 overflow-y-auto w-56">
+          {opcoes.length === 0 ? (
+            <p className="text-xs text-gray-400 px-3 py-2">Nenhuma categoria disponivel</p>
+          ) : (
+            opcoes.map((cat) => (
+              <label
+                key={cat}
+                className="flex items-center gap-2 px-3 py-1.5 hover:bg-gray-50 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={selecionados.includes(cat)}
+                  onChange={() => toggle(cat)}
+                  className="rounded border-gray-300 text-brand-600"
+                />
+                <span className="text-xs truncate">{cat}</span>
+              </label>
+            ))
+          )}
         </div>
       )}
-      <img
-        src={src}
-        alt={alt}
-        className={`w-full h-full object-contain p-2 transition-opacity ${carregando ? 'opacity-0' : 'opacity-100'}`}
-        referrerPolicy="no-referrer"
-        loading="lazy"
-        onLoad={() => setCarregando(false)}
-        onError={() => { setErro(true); setCarregando(false) }}
-      />
-    </>
+    </div>
+  )
+}
+
+function PainelFiltros({
+  filtros,
+  onChange,
+  opcoesCategoria,
+  busca,
+  onBusca,
+}: {
+  filtros: FiltrosState
+  onChange: (f: FiltrosState) => void
+  opcoesCategoria: string[]
+  busca: string
+  onBusca: (v: string) => void
+}) {
+  const temFiltros = !!(
+    filtros.origem ||
+    filtros.loja ||
+    filtros.status ||
+    filtros.categorias.length > 0 ||
+    filtros.comissao_min_pct ||
+    filtros.comissao_min_brl ||
+    filtros.data_de ||
+    filtros.data_ate ||
+    filtros.ordenar_por !== 'buscado_em' ||
+    filtros.ordem !== 'desc'
+  )
+
+  return (
+    <div className="card p-4">
+      <div className="flex flex-wrap gap-3 items-center">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <Filter className="w-4 h-4 text-gray-500" />
+          <span className="text-sm font-medium text-gray-700">Filtros</span>
+        </div>
+
+        <div className="relative">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={busca}
+            onChange={(e) => onBusca(e.target.value)}
+            placeholder="Buscar por nome..."
+            className="input pl-9 w-52"
+          />
+        </div>
+
+        <select
+          value={filtros.origem}
+          onChange={(e) => onChange({ ...filtros, origem: e.target.value })}
+          className="input min-w-[160px]"
+        >
+          <option value="">Todas as origens</option>
+          <option value="api">API automatica</option>
+          <option value="monitoramento">Monitoramento</option>
+          <option value="manual">Manual</option>
+        </select>
+
+        <select
+          value={filtros.loja}
+          onChange={(e) => onChange({ ...filtros, loja: e.target.value })}
+          className="input min-w-[150px]"
+        >
+          <option value="">Todas as lojas</option>
+          <option value="shopee">Shopee</option>
+          <option value="mercado_livre">Mercado Livre</option>
+          <option value="amazon">Amazon</option>
+        </select>
+
+        <select
+          value={filtros.status}
+          onChange={(e) => onChange({ ...filtros, status: e.target.value })}
+          className="input min-w-[155px]"
+        >
+          <option value="">Todos os status</option>
+          <option value="pendente">Pendente</option>
+          <option value="aprovado">Aprovado</option>
+          <option value="rejeitado">Rejeitado</option>
+          <option value="enviado">Enviado</option>
+        </select>
+
+        <SeletorCategorias
+          opcoes={opcoesCategoria}
+          selecionados={filtros.categorias}
+          onChange={(cats) => onChange({ ...filtros, categorias: cats })}
+        />
+
+        <input
+          type="number"
+          placeholder="Comissao min. %"
+          value={filtros.comissao_min_pct}
+          onChange={(e) => onChange({ ...filtros, comissao_min_pct: e.target.value })}
+          className="input w-36"
+          min={0}
+          max={100}
+        />
+
+        <input
+          type="number"
+          placeholder="Comissao min. R$"
+          value={filtros.comissao_min_brl}
+          onChange={(e) => onChange({ ...filtros, comissao_min_brl: e.target.value })}
+          className="input w-36"
+          min={0}
+        />
+
+        <div className="flex items-center gap-1.5 shrink-0 ml-1">
+          <CalendarDays className="w-4 h-4 text-gray-500" />
+          <span className="text-sm font-medium text-gray-700">Coleta</span>
+        </div>
+
+        <input
+          type="date"
+          title="Data de coleta (de)"
+          value={filtros.data_de}
+          onChange={(e) => onChange({ ...filtros, data_de: e.target.value })}
+          className="input w-38"
+        />
+        <span className="text-xs text-gray-400">até</span>
+        <input
+          type="date"
+          title="Data de coleta (até)"
+          value={filtros.data_ate}
+          onChange={(e) => onChange({ ...filtros, data_ate: e.target.value })}
+          className="input w-38"
+        />
+
+        <div className="flex items-center gap-1.5 shrink-0 ml-1">
+          <ArrowUpDown className="w-4 h-4 text-gray-500" />
+          <span className="text-sm font-medium text-gray-700">Ordenar</span>
+        </div>
+
+        <select
+          value={filtros.ordenar_por}
+          onChange={(e) => onChange({ ...filtros, ordenar_por: e.target.value })}
+          className="input min-w-[160px]"
+        >
+          <option value="buscado_em">Data de coleta</option>
+          <option value="comissao">Comissão %</option>
+          <option value="preco">Preço</option>
+          <option value="avaliacao">Avaliação</option>
+        </select>
+
+        <select
+          value={filtros.ordem}
+          onChange={(e) => onChange({ ...filtros, ordem: e.target.value })}
+          className="input w-28"
+        >
+          <option value="desc">Maior primeiro</option>
+          <option value="asc">Menor primeiro</option>
+        </select>
+
+        {temFiltros && (
+          <button
+            onClick={() => onChange(FILTROS_VAZIO)}
+            className="text-xs text-gray-500 hover:text-gray-900 flex items-center gap-1"
+          >
+            <X className="w-3.5 h-3.5" /> Limpar filtros
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function CardOferta({
+  produto,
+  onAtualizarStatus,
+  atualizando,
+}: {
+  produto: ProdutoComAnalisesResposta
+  onAtualizarStatus: (id: string, status: StatusProdutoShopee) => Promise<void>
+  atualizando: boolean
+}) {
+  const [imagemCarregada, setImagemCarregada] = useState(false)
+  const [enviandoGrupo, setEnviandoGrupo] = useState(false)
+
+  const noCatalogo = produto.status === 'aprovado'
+  const diasParaExpirar = produto.expira_em
+    ? Math.ceil((new Date(produto.expira_em).getTime() - Date.now()) / 86_400_000)
+    : null
+  const expirado = diasParaExpirar !== null && diasParaExpirar < 0
+
+  async function toggleCatalogo() {
+    if (expirado || atualizando) return
+    const novoStatus: StatusProdutoShopee = noCatalogo ? 'rejeitado' : 'aprovado'
+    await onAtualizarStatus(produto.id, novoStatus)
+  }
+
+  async function enviarParaGrupo(forcarReenvio = false) {
+    setEnviandoGrupo(true)
+    try {
+      const resultado = await shopeeServico.enviarProdutoParaGrupo(produto.id, forcarReenvio)
+      if (resultado.analise_disparada) {
+        toast.success('Analise iniciada! Aguarde alguns segundos e tente enviar novamente.')
+      } else if (resultado.total === 0) {
+        const confirmar = window.confirm('Este produto pode ja ter sido enviado. Deseja forcar o reenvio?')
+        if (confirmar) await enviarParaGrupo(true)
+        else toast.error('Nenhum grupo recebeu a mensagem.')
+      } else {
+        toast.success(resultado.mensagem || 'Produto enviado para o grupo!')
+      }
+    } catch (e: any) {
+      toast.error(e.response?.data?.detail || 'Falha ao enviar produto')
+    } finally {
+      setEnviandoGrupo(false)
+    }
+  }
+
+  const comissaoValor =
+    produto.valor_comissao ??
+    (produto.preco_com_desconto * produto.percentual_comissao) / 100
+
+  const origemLabel = (LABEL_ORIGEM as any)[produto.origem] ?? produto.origem
+  const origemCor = (COR_ORIGEM as any)[produto.origem] ?? 'bg-gray-100 text-gray-600'
+  const statusCor = (COR_STATUS as any)[produto.status] ?? 'bg-gray-100 text-gray-600'
+  const statusLabel = produto.status.charAt(0).toUpperCase() + produto.status.slice(1)
+
+  return (
+    <div className="bg-white rounded-lg border border-gray-200 overflow-hidden hover:shadow-lg transition-shadow flex flex-col">
+      <div className="relative h-44 bg-gray-100 shrink-0">
+        {produto.url_imagem ? (
+          <img
+            src={produto.url_imagem}
+            alt={produto.nome}
+            className={`w-full h-full object-cover transition-opacity ${imagemCarregada ? 'opacity-100' : 'opacity-0'}`}
+            onLoad={() => setImagemCarregada(true)}
+            onError={() => setImagemCarregada(false)}
+          />
+        ) : (
+          <div className="w-full h-full flex items-center justify-center text-gray-400 text-xs">Sem imagem</div>
+        )}
+
+        <div className="absolute top-2 left-2 flex flex-col gap-1">
+          {produto.percentual_desconto != null && produto.percentual_desconto > 0 && (
+            <span className="px-2 py-0.5 bg-orange-500 text-white text-xs font-bold rounded">
+              -{produto.percentual_desconto.toFixed(0)}%
+            </span>
+          )}
+          {noCatalogo && (
+            <span className="px-2 py-0.5 bg-green-500/90 text-white text-xs font-semibold rounded">No catalogo</span>
+          )}
+          {diasParaExpirar !== null && diasParaExpirar >= 0 && diasParaExpirar <= 30 && (
+            <span className={`px-2 py-0.5 text-white text-xs font-semibold rounded flex items-center gap-1 ${diasParaExpirar <= 3 ? 'bg-red-500' : 'bg-yellow-500'}`}>
+              <Clock className="w-3 h-3" />
+              {diasParaExpirar === 0 ? 'Expira hoje' : `${diasParaExpirar}d`}
+            </span>
+          )}
+        </div>
+
+        <div className="absolute top-2 right-2">
+          <span className="px-2 py-0.5 bg-white/90 text-gray-700 text-xs font-semibold rounded shadow-sm">Shopee</span>
+        </div>
+      </div>
+
+      <div className="p-3 space-y-2 flex-1">
+        <h3 className="text-sm font-medium text-gray-900 line-clamp-2 leading-tight">{produto.nome}</h3>
+
+        <div className="flex flex-wrap gap-1">
+          <span className={`px-2 py-0.5 text-xs font-medium rounded ${origemCor}`}>{origemLabel}</span>
+          <span className={`px-2 py-0.5 text-xs font-medium rounded ${statusCor}`}>{statusLabel}</span>
+        </div>
+
+        {produto.tags && produto.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {produto.tags.slice(0, 3).map((tag, i) => (
+              <span key={i} className="px-1.5 py-0.5 bg-brand-50 text-brand-700 text-xs rounded">{tag}</span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-start justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-1 text-green-600">
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span className="text-xs font-semibold">{produto.percentual_comissao.toFixed(1)}% comissao</span>
+            </div>
+            <p className="text-xs text-green-600">+{formatarMoeda(comissaoValor)} por venda</p>
+          </div>
+          <div className="text-right">
+            <p className="text-lg font-bold text-brand-600">{formatarMoeda(produto.preco_com_desconto)}</p>
+            {produto.preco_original != null && produto.preco_original > produto.preco_com_desconto && (
+              <p className="text-xs text-gray-500 line-through">{formatarMoeda(produto.preco_original)}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 text-xs text-gray-600">
+          {produto.avaliacao != null && (
+            <div className="flex items-center gap-1">
+              <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
+              <span>{produto.avaliacao.toFixed(1)}</span>
+            </div>
+          )}
+          {produto.quantidade_vendida != null && (
+            <div className="flex items-center gap-1">
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>{produto.quantidade_vendida.toLocaleString('pt-BR')}</span>
+            </div>
+          )}
+          {produto.categoria && (
+            <div className="ml-auto max-w-28 truncate text-right text-gray-500">{produto.categoria}</div>
+          )}
+        </div>
+      </div>
+
+      <div className="border-t border-gray-200 p-2 flex items-center gap-2 shrink-0">
+        {expirado ? (
+          <button disabled className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-red-500/15 text-red-700 text-xs font-medium rounded cursor-not-allowed opacity-60">
+            <Clock className="w-4 h-4" /> Oferta expirada
+          </button>
+        ) : noCatalogo ? (
+          <>
+            <button
+              onClick={toggleCatalogo}
+              disabled={atualizando}
+              className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-green-500/15 text-green-700 hover:bg-red-500/15 hover:text-red-700 text-xs font-medium rounded transition-colors disabled:opacity-50"
+            >
+              <BookmarkCheck className="w-4 h-4" /> No catalogo
+            </button>
+            <button
+              onClick={() => enviarParaGrupo(false)}
+              disabled={enviandoGrupo}
+              className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-blue-500/15 text-blue-700 hover:bg-blue-500/30 text-xs font-medium rounded transition-colors disabled:opacity-50"
+            >
+              {enviandoGrupo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              Enviar
+            </button>
+          </>
+        ) : (
+          <button
+            onClick={toggleCatalogo}
+            disabled={atualizando}
+            className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-brand-50 text-brand-700 hover:bg-brand-100 text-xs font-medium rounded transition-colors disabled:opacity-50"
+          >
+            <BookmarkPlus className="w-4 h-4" /> Adicionar ao catalogo
+          </button>
+        )}
+
+        {produto.link_afiliado && (
+          <a href={produto.link_afiliado} target="_blank" rel="noreferrer" className="p-2 hover:bg-gray-100 rounded transition-colors" title="Ver na loja">
+            <ExternalLink className="w-4 h-4 text-gray-600" />
+          </a>
+        )}
+      </div>
+    </div>
   )
 }
 
 export default function PaginaOfertas() {
-  // ── State ──
-  const [ofertas, setOfertas] = useState<OfertaResposta[]>([])
+  const [produtos, setProdutos] = useState<ProdutoComAnalisesResposta[]>([])
   const [total, setTotal] = useState(0)
-  const [totalPaginas, setTotalPaginas] = useState(0)
   const [pagina, setPagina] = useState(1)
   const [carregando, setCarregando] = useState(true)
-  const [erro, setErro] = useState<string | null>(null)
+  const [produtoAtualizando, setProdutoAtualizando] = useState<string | null>(null)
 
-  const [stats, setStats] = useState<OfertasStats | null>(null)
-  const [carregandoStats, setCarregandoStats] = useState(true)
-
-  // Filtros
-  const [marketplace, setMarketplace] = useState('')
   const [busca, setBusca] = useState('')
-  const [buscaInput, setBuscaInput] = useState('')
-  const [desconto_min, setDescontoMin] = useState<number | undefined>(undefined)
-  const [ordenar, setOrdenar] = useState('recente')
-  const [filtrosAbertos, setFiltrosAbertos] = useState(false)
+  const [buscaDebounced, setBuscaDebounced] = useState('')
+  const [filtros, setFiltros] = useState<FiltrosState>(FILTROS_VAZIO)
+  const [categoriasDisponiveis, setCategoriasDisponiveis] = useState<string[]>([])
+  const [stats, setStats] = useState({ total: 0, aprovados: 0, pendentes: 0, enviados: 0 })
 
-  // Scraper
-  const [executandoScraper, setExecutandoScraper] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => { setBuscaDebounced(busca); setPagina(1) }, 400)
+    return () => clearTimeout(t)
+  }, [busca])
 
-  // ── Carregar ofertas ──
-  const carregar = useCallback(async () => {
+  useEffect(() => {
+    shopeeServico.listarCategorias().then(setCategoriasDisponiveis).catch(() => {})
+    shopeeServico.listarStats().then((s) => setStats({ total: s.total, aprovados: s.aprovados, pendentes: s.pendentes, enviados: s.enviados })).catch(() => {})
+  }, [])
+
+  const carregarProdutos = useCallback(async () => {
     setCarregando(true)
-    setErro(null)
     try {
-      const resp = await ofertasServico.listarTodas({
+      const resposta = await shopeeServico.listarProdutosComAnalises({
         pagina,
-        por_pagina: 20,
-        marketplace: marketplace || undefined,
-        busca: busca || undefined,
-        desconto_min,
-        ordenar,
+        por_pagina: 24,
+        status: (filtros.status as StatusProdutoShopee) || undefined,
+        busca: buscaDebounced || undefined,
+        categorias: filtros.categorias.length ? filtros.categorias : undefined,
+        comissao_min_pct: filtros.comissao_min_pct ? Number(filtros.comissao_min_pct) : undefined,
+        comissao_min_brl: filtros.comissao_min_brl ? Number(filtros.comissao_min_brl) : undefined,
+        origem: filtros.origem || undefined,
+        data_de: filtros.data_de || undefined,
+        data_ate: filtros.data_ate || undefined,
+        ordenar_por: filtros.ordenar_por || undefined,
+        ordem: filtros.ordem || undefined,
       })
-      setOfertas(resp.itens)
-      setTotal(resp.total)
-      setTotalPaginas(resp.total_paginas)
-    } catch (e: unknown) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar ofertas')
+      setProdutos(resposta.itens)
+      setTotal(resposta.total)
+    } catch {
+      toast.error('Nao foi possivel carregar as ofertas')
     } finally {
       setCarregando(false)
     }
-  }, [pagina, marketplace, busca, desconto_min, ordenar])
+  }, [pagina, filtros, buscaDebounced])
 
-  // ── Carregar stats ──
-  const carregarStats = useCallback(async () => {
-    setCarregandoStats(true)
+  useEffect(() => { carregarProdutos() }, [carregarProdutos])
+
+  async function atualizarStatusProduto(id: string, novoStatus: StatusProdutoShopee) {
+    setProdutoAtualizando(id)
     try {
-      const s = await ofertasServico.obterStats()
-      setStats(s)
+      await shopeeServico.atualizarStatusProduto(id, novoStatus)
+      setProdutos((prev) => prev.map((p) => (p.id === id ? { ...p, status: novoStatus } : p)))
+      toast.success(novoStatus === 'aprovado' ? 'Adicionado ao catalogo!' : 'Removido do catalogo')
     } catch {
-      // silent — stats are non-critical
+      toast.error('Falha ao atualizar status')
     } finally {
-      setCarregandoStats(false)
-    }
-  }, [])
-
-  useEffect(() => { carregar() }, [carregar])
-  useEffect(() => { carregarStats() }, [carregarStats])
-
-  // ── Executar scraper manual ──
-  async function executarScraper() {
-    setExecutandoScraper(true)
-    try {
-      const resultado = await ofertasServico.executarScraper({
-        marketplace: 'ml',
-        limite: 20,
-      })
-      toast.success(
-        `Scraping concluído! ${resultado.ofertas_coletadas} coletadas, ${resultado.ofertas_salvas} salvas.`,
-      )
-      // Recarregar dados
-      carregar()
-      carregarStats()
-    } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Erro ao executar scraper'
-      if (typeof e === 'object' && e !== null && 'response' in e) {
-        const axiosErr = e as { response?: { data?: { detail?: string } } }
-        toast.error(axiosErr.response?.data?.detail ?? msg)
-      } else {
-        toast.error(msg)
-      }
-    } finally {
-      setExecutandoScraper(false)
+      setProdutoAtualizando(null)
     }
   }
 
-  // ── Busca com debounce via Enter ──
-  function handleBuscaKeyDown(e: React.KeyboardEvent) {
-    if (e.key === 'Enter') {
-      setBusca(buscaInput)
-      setPagina(1)
-    }
-  }
+  const POR_PAGINA = 24
+  const totalPaginas = Math.ceil(total / POR_PAGINA)
 
-  function aplicarFiltros() {
-    setBusca(buscaInput)
-    setPagina(1)
-  }
-
-  // ── Render ──
   return (
-    <div className="p-8">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Ofertas</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Ofertas coletadas pelo scraper de marketplaces
-          </p>
-        </div>
-        <button
-          onClick={executarScraper}
-          disabled={executandoScraper}
-          className="btn-primario"
-        >
-          {executandoScraper ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              Coletando...
-            </>
-          ) : (
-            <>
-              <Play className="w-4 h-4" />
-              Executar Scraper ML
-            </>
-          )}
-        </button>
+    <div className="p-8 space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Ofertas</h1>
+        <p className="text-sm text-gray-500 mt-1">Todos os produtos armazenados na plataforma</p>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-brand-50 flex items-center justify-center">
-              <Package className="w-5 h-5 text-brand-600" />
-            </div>
-            <div>
-              <p className="text-xs text-gray-500">Total de Ofertas</p>
-              <p className="text-xl font-bold text-gray-900">
-                {carregandoStats ? '...' : stats?.total_ofertas ?? 0}
-              </p>
-            </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { label: 'Total', valor: stats.total, cor: 'text-gray-900' },
+          { label: 'Aprovados', valor: stats.aprovados, cor: 'text-green-700' },
+          { label: 'Pendentes', valor: stats.pendentes, cor: 'text-amber-700' },
+          { label: 'Enviados', valor: stats.enviados, cor: 'text-blue-700' },
+        ].map(({ label, valor, cor }) => (
+          <div key={label} className="card p-4">
+            <p className="text-xs text-gray-500">{label}</p>
+            <p className={`text-2xl font-bold mt-1 ${cor}`}>{valor}</p>
           </div>
-        </div>
-
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-green-50 flex items-center justify-center">
-              <TrendingDown className="w-5 h-5 text-green-600" />
-            </div>
-            <div>
-              <p className="text-xs text-gray-500">Desconto Médio</p>
-              <p className="text-xl font-bold text-gray-900">
-                {carregandoStats ? '...' : `${stats?.desconto_medio ?? 0}%`}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-amber-50 flex items-center justify-center">
-              <BarChart3 className="w-5 h-5 text-amber-600" />
-            </div>
-            <div>
-              <p className="text-xs text-gray-500">Maior Desconto</p>
-              <p className="text-xl font-bold text-gray-900">
-                {carregandoStats ? '...' : `${stats?.maior_desconto ?? 0}%`}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="card p-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-purple-50 flex items-center justify-center">
-              <Clock className="w-5 h-5 text-purple-600" />
-            </div>
-            <div>
-              <p className="text-xs text-gray-500">Último Scraping</p>
-              <p className="text-sm font-semibold text-gray-900">
-                {carregandoStats ? '...' : stats?.ultimo_scraping ? formatarData(stats.ultimo_scraping) : 'Nunca'}
-              </p>
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* Filtros */}
-      <div className="card p-4 mb-6">
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Busca */}
-          <div className="relative flex-1 min-w-[200px]">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Buscar por título..."
-              value={buscaInput}
-              onChange={(e) => setBuscaInput(e.target.value)}
-              onKeyDown={handleBuscaKeyDown}
-              className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+      <PainelFiltros
+        filtros={filtros}
+        onChange={(f) => { setFiltros(f); setPagina(1) }}
+        opcoesCategoria={categoriasDisponiveis}
+        busca={busca}
+        onBusca={(v) => { setBusca(v); setPagina(1) }}
+      />
+
+      {carregando ? (
+        <div className="py-16 flex items-center justify-center text-gray-500">
+          <Loader2 className="w-6 h-6 animate-spin mr-2" /> Carregando ofertas...
+        </div>
+      ) : produtos.length === 0 ? (
+        <div className="card p-16 text-center text-gray-500">
+          <p className="text-lg font-medium">Nenhuma oferta encontrada</p>
+          <p className="text-sm mt-1">Tente ajustar os filtros ou aguarde a proxima coleta automatica.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
+          {produtos.map((produto) => (
+            <CardOferta
+              key={produto.id}
+              produto={produto}
+              onAtualizarStatus={atualizarStatusProduto}
+              atualizando={produtoAtualizando === produto.id}
             />
-          </div>
-
-          {/* Marketplace */}
-          <select
-            value={marketplace}
-            onChange={(e) => { setMarketplace(e.target.value); setPagina(1) }}
-            className="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {MARKETPLACES.map((m) => (
-              <option key={m.value} value={m.value}>{m.label}</option>
-            ))}
-          </select>
-
-          {/* Ordenação */}
-          <select
-            value={ordenar}
-            onChange={(e) => { setOrdenar(e.target.value); setPagina(1) }}
-            className="text-sm border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500"
-          >
-            {ORDENACOES.map((o) => (
-              <option key={o.value} value={o.value}>{o.label}</option>
-            ))}
-          </select>
-
-          {/* Toggle filtros avançados */}
-          <button
-            onClick={() => setFiltrosAbertos(!filtrosAbertos)}
-            className={`flex items-center gap-1.5 text-sm px-3 py-2 rounded-lg border transition-colors ${
-              filtrosAbertos
-                ? 'border-brand-300 bg-brand-50 text-brand-700'
-                : 'border-gray-300 text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            <Filter className="w-4 h-4" />
-            Filtros
-          </button>
-
-          {/* Botão buscar */}
-          <button onClick={aplicarFiltros} className="btn-primario text-sm py-2">
-            <Search className="w-4 h-4" />
-            Buscar
-          </button>
-
-          {/* Reload */}
-          <button
-            onClick={() => { carregar(); carregarStats() }}
-            className="p-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 transition-colors"
-            title="Recarregar"
-          >
-            <RefreshCw className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Filtros avançados */}
-        {filtrosAbertos && (
-          <div className="mt-3 pt-3 border-t border-gray-200 flex items-center gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Desconto mínimo (%)</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                value={desconto_min ?? ''}
-                onChange={(e) => setDescontoMin(e.target.value ? Number(e.target.value) : undefined)}
-                placeholder="Ex: 20"
-                className="w-28 text-sm border border-gray-300 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-brand-500"
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Loading */}
-      {carregando && ofertas.length === 0 && (
-        <div className="flex items-center justify-center min-h-[300px]">
-          <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
+          ))}
         </div>
       )}
 
-      {/* Erro */}
-      {erro && (
-        <div className="flex flex-col items-center justify-center min-h-[300px] gap-3">
-          <AlertCircle className="w-10 h-10 text-red-400" />
-          <p className="text-sm text-red-600">{erro}</p>
-          <button onClick={carregar} className="btn-primario text-sm">
-            Tentar novamente
-          </button>
-        </div>
-      )}
-
-      {/* Empty */}
-      {!carregando && !erro && ofertas.length === 0 && (
-        <div className="card">
-          <div className="card-body flex flex-col items-center justify-center py-16 text-center">
-            <div className="w-12 h-12 bg-brand-50 rounded-full flex items-center justify-center mb-4">
-              <ShoppingCart className="w-6 h-6 text-brand-600" />
-            </div>
-            <h3 className="text-sm font-semibold text-gray-900 mb-1">Nenhuma oferta encontrada</h3>
-            <p className="text-sm text-gray-500 max-w-xs">
-              Execute o scraper para coletar ofertas dos marketplaces.
-            </p>
-            <button
-              onClick={executarScraper}
-              disabled={executandoScraper}
-              className="btn-primario mt-4 text-sm"
-            >
-              {executandoScraper ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Coletando...
-                </>
-              ) : (
-                <>
-                  <Play className="w-4 h-4" />
-                  Executar Scraper
-                </>
-              )}
-            </button>
+      {!carregando && total > 0 && (
+        <div className="flex items-center justify-between">
+          <p className="text-xs text-gray-500">
+            {(pagina - 1) * POR_PAGINA + 1}-{Math.min(pagina * POR_PAGINA, total)} de {total} produto(s)
+          </p>
+          <div className="flex gap-2">
+            <button onClick={() => setPagina((p) => Math.max(1, p - 1))} disabled={pagina <= 1} className="btn-secundario">Anterior</button>
+            <span className="flex items-center px-3 text-sm text-gray-600">{pagina} / {totalPaginas || 1}</span>
+            <button onClick={() => setPagina((p) => p + 1)} disabled={pagina >= totalPaginas} className="btn-secundario">Proxima</button>
           </div>
         </div>
-      )}
-
-      {/* Grid de Ofertas */}
-      {!carregando && !erro && ofertas.length > 0 && (
-        <>
-          <div className="text-xs text-gray-500 mb-3">
-            Mostrando {ofertas.length} de {total} ofertas
-            {carregando && <Loader2 className="inline w-3 h-3 animate-spin ml-2" />}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-4">
-            {ofertas.map((oferta) => (
-              <div
-                key={oferta.id}
-                className="card overflow-hidden transition-shadow hover:shadow-md"
-              >
-                {/* Imagem */}
-                <div className="relative h-48 bg-gray-100 flex items-center justify-center">
-                  <ImagemOferta src={oferta.url_imagem} alt={oferta.titulo} />
-
-                  {/* Badge desconto */}
-                  {oferta.percentual_desconto && oferta.percentual_desconto >= 10 && (
-                    <span className="absolute top-2 right-2 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
-                      -{Math.round(oferta.percentual_desconto)}%
-                    </span>
-                  )}
-
-                  {/* Badge marketplace */}
-                  <div className="absolute top-2 left-2">
-                    <BadgeMarketplace marketplace={oferta.marketplace} />
-                  </div>
-                </div>
-
-                {/* Conteúdo */}
-                <div className="p-4">
-                  <h3 className="text-sm font-medium text-gray-900 line-clamp-2 mb-2 min-h-[40px]">
-                    {oferta.titulo}
-                  </h3>
-
-                  {/* Categorias */}
-                  {oferta.categorias && oferta.categorias.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mb-2">
-                      {oferta.categorias.slice(0, 2).map((cat) => (
-                        <span
-                          key={cat}
-                          className="text-[10px] px-1.5 py-0.5 bg-gray-100 text-gray-500 rounded"
-                        >
-                          {cat}
-                        </span>
-                      ))}
-                      {oferta.categorias.length > 2 && (
-                        <span className="text-[10px] text-gray-400">
-                          +{oferta.categorias.length - 2}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Preço */}
-                  <div className="mb-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-lg font-bold text-green-600">
-                        {formatarPreco(oferta.preco_atual)}
-                      </span>
-                      {oferta.preco_original && oferta.preco_original > oferta.preco_atual && (
-                        <span className="text-xs text-gray-400 line-through">
-                          {formatarPreco(oferta.preco_original)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Avaliação e vendas */}
-                  <div className="flex items-center gap-3 text-xs text-gray-500 mb-3">
-                    {oferta.nota_media != null && (
-                      <span className="flex items-center gap-0.5">
-                        <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
-                        {oferta.nota_media.toFixed(1)}
-                        {oferta.quantidade_avaliacoes != null && (
-                          <span className="text-gray-400">
-                            ({oferta.quantidade_avaliacoes.toLocaleString('pt-BR')})
-                          </span>
-                        )}
-                      </span>
-                    )}
-                    {oferta.quantidade_vendas != null && oferta.quantidade_vendas > 0 && (
-                      <span className="flex items-center gap-0.5">
-                        <ShoppingCart className="w-3 h-3" />
-                        {oferta.quantidade_vendas.toLocaleString('pt-BR')} vendas
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Rodapé do card */}
-                  <div className="flex items-center justify-between pt-3 border-t border-gray-100">
-                    <span className="text-[10px] text-gray-400">
-                      {formatarData(oferta.capturado_em)}
-                    </span>
-                    <a
-                      href={oferta.url_produto}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs text-brand-600 hover:text-brand-700 flex items-center gap-0.5"
-                    >
-                      Ver oferta <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Paginação */}
-          {totalPaginas > 1 && (
-            <div className="flex items-center justify-center gap-2 mt-6">
-              <button
-                onClick={() => setPagina((p) => Math.max(1, p - 1))}
-                disabled={pagina <= 1}
-                className="p-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <div className="flex gap-1">
-                {Array.from({ length: Math.min(totalPaginas, 7) }, (_, i) => {
-                  let pg: number
-                  if (totalPaginas <= 7) {
-                    pg = i + 1
-                  } else if (pagina <= 4) {
-                    pg = i + 1
-                  } else if (pagina >= totalPaginas - 3) {
-                    pg = totalPaginas - 6 + i
-                  } else {
-                    pg = pagina - 3 + i
-                  }
-                  return (
-                    <button
-                      key={pg}
-                      onClick={() => setPagina(pg)}
-                      className={`w-8 h-8 rounded-lg text-sm transition-colors ${
-                        pg === pagina
-                          ? 'bg-brand-600 text-white font-medium'
-                          : 'border border-gray-300 text-gray-600 hover:bg-gray-50'
-                      }`}
-                    >
-                      {pg}
-                    </button>
-                  )
-                })}
-              </div>
-
-              <button
-                onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
-                disabled={pagina >= totalPaginas}
-                className="p-2 rounded-lg border border-gray-300 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-
-              <span className="text-xs text-gray-400 ml-2">
-                Página {pagina} de {totalPaginas}
-              </span>
-            </div>
-          )}
-        </>
       )}
     </div>
   )

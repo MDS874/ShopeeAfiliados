@@ -57,7 +57,14 @@ async def _obter_instancia(usuario_id, sessao: AsyncSession):
 
 def _base_url_instancia(instancia) -> str:
     """Retorna a base URL da Evolution API para a instância.
-    Usa porta_host mapeada no host quando disponível."""
+    Dentro do Docker, usa o nome do container na rede interna (porta 8080).
+    Fora do Docker (dev local), usa localhost:porta_host."""
+    import os
+    # Se estiver rodando dentro de um container Docker, usa o nome do container
+    # na rede interna — localhost não funciona entre containers
+    em_docker = os.path.exists("/.dockerenv")
+    if em_docker and instancia.usuario_id:
+        return f"http://evolution_{instancia.usuario_id}:8080"
     if instancia.porta_host:
         return f"http://localhost:{instancia.porta_host}"
     return _cfg.evolution_api_base_url

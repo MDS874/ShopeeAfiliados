@@ -34,7 +34,6 @@ import type {
   GrupoUnificado,
   GrupoWhatsappLive,
   CriarGrupoWhatsappResposta,
-  InfoGrupoResposta,
 } from '../tipos'
 import toast from 'react-hot-toast'
 

@@ -102,9 +102,16 @@ export default function PaginaWhatsApp() {
   }, [pararPolling, verificarStatus, carregarQRCode])
 
   useEffect(() => {
-    verificarStatus()
+    verificarStatus().then(() => {
+      // Se já tinha instância pendente (provisionada mas não conectada),
+      // busca o QR imediatamente e inicia polling sem precisar clicar
+      if (etapaRef.current === 'aguardando-qr') {
+        carregarQRCode()
+        iniciarPolling()
+      }
+    })
     return () => pararPolling()
-  }, [verificarStatus, pararPolling])
+  }, [verificarStatus, pararPolling, carregarQRCode, iniciarPolling])
 
   async function handleProvisionar() {
     setCarregando(true)

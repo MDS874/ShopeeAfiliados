@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, status
 from sqlalchemy import case, cast, Date, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -32,6 +32,8 @@ from app.esquemas.admin import (
     AdminUsuarioLista,
     AdminUsuariosPorDia,
     AdminUsuariosPorPlano,
+    AtualizarFeatureFlag,
+    FeatureFlag,
 )
 
 logger = logging.getLogger("afiliadoia.api.admin")
@@ -391,3 +393,136 @@ async def dashboard_gerencial(
     )
 
     return RespostaBase.sucesso(dashboard)
+
+
+# ── GET /admin/flags ─────────────────────────────────────────────────────────
+
+@roteador.get(
+    "/flags",
+    response_model=RespostaBase[list[FeatureFlag]],
+    summary="Listar feature flags do sistema (admin)",
+)
+async def listar_flags(_admin: AdminAtual):
+    from app.nucleo.flags import list_flags
+    flags = [FeatureFlag(**f) for f in list_flags()]
+    return RespostaBase.sucesso(flags)
+
+
+# ── PATCH /admin/flags/{nome} ────────────────────────────────────────────────
+
+@roteador.patch(
+    "/flags/{nome}",
+    response_model=RespostaBase[FeatureFlag],
+    summary="Habilitar ou desabilitar uma feature flag (admin)",
+)
+async def atualizar_flag(_admin: AdminAtual, nome: str, corpo: AtualizarFeatureFlag):
+    from app.nucleo.flags import set_flag, get_flag, list_flags, CATALOGO
+    if nome not in CATALOGO:
+        raise HTTPException(status_code=404, detail=f"Flag '{nome}' não encontrada")
+    set_flag(nome, corpo.ativo)
+    flags = {f["nome"]: f for f in list_flags()}
+    return RespostaBase.sucesso(FeatureFlag(**flags[nome]))
+
+
+# ── POST /admin/importar-ids-shopee ──────────────────────────────────────────
+
+
+class ImportarIdsResposta(RespostaBase):
+    pass
+
+
+@roteador.post(
+    "/importar-ids-shopee",
+    response_model=RespostaBase[dict],
+    summary="Importar produtos Shopee por lista de IDs (admin)",
+)
+async def importar_ids_shopee(
+    _admin: AdminAtual,
+    arquivo: UploadFile = File(..., description="Arquivo .txt ou .json com lista de item IDs"),
+):
+    """
+    Recebe um arquivo cujo conteúdo é uma lista de item IDs da Shopee
+    (formato Python list literal ou JSON array, ex: ['123', '456']).
+    Enfileira a tarefa tarefa_importar_ids_shopee para buscar cada produto
+    individualmente na API de afiliados e salvá-lo no banco.
+    """
+    import ast
+    import json as _json
+
+    conteudo = await arquivo.read()
+    texto = conteudo.decode("utf-8", errors="replace").strip()
+
+    item_ids: list[str] = []
+    try:
+        # Tenta JSON array primeiro
+        parsed = _json.loads(texto)
+        if isinstance(parsed, list):
+            item_ids = [str(x).strip() for x in parsed if str(x).strip()]
+    except _json.JSONDecodeError:
+        try:
+            # Tenta literal Python (ex: ['123', '456'])
+            parsed = ast.literal_eval(texto)
+            if isinstance(parsed, list):
+                item_ids = [str(x).strip() for x in parsed if str(x).strip()]
+        except Exception:
+            pass
+
+    if not item_ids:
+        raise HTTPException(
+            status_code=422,
+            detail="Não foi possível extrair IDs do arquivo. Use uma lista como ['id1', 'id2'] ou [\"id1\", \"id2\"].",
+        )
+
+    from app.workers.shopee.tasks import tarefa_importar_ids_shopee
+    tarefa_importar_ids_shopee.delay(item_ids)
+
+    logger.info(
+        "Importação de %d IDs Shopee enfileirada pelo admin",
+        len(item_ids),
+        extra={"total": len(item_ids)},
+    )
+    return RespostaBase.sucesso({"enfileirados": len(item_ids)})
+
+
+import re as _re
+
+
+@roteador.post(
+    "/importar-ids-shopee-lista",
+    response_model=RespostaBase[dict],
+    summary="Importar produtos Shopee por IDs em texto (admin)",
+)
+async def importar_ids_shopee_lista(
+    _admin: AdminAtual,
+    payload: dict,
+):
+    """
+    Recebe um JSON com campo ``ids`` contendo uma lista de item IDs numéricos da Shopee.
+    Apenas dígitos são aceitos — qualquer valor não numérico é rejeitado (proteção contra injection).
+    """
+    raw_ids = payload.get("ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(status_code=422, detail="Campo 'ids' deve ser uma lista não vazia.")
+
+    item_ids: list[str] = []
+    for raw in raw_ids:
+        val = str(raw).strip()
+        if not _re.fullmatch(r"\d+", val):
+            raise HTTPException(
+                status_code=422,
+                detail=f"ID inválido '{val}': apenas dígitos são permitidos.",
+            )
+        item_ids.append(val)
+
+    if not item_ids:
+        raise HTTPException(status_code=422, detail="Nenhum ID válido encontrado na lista.")
+
+    from app.workers.shopee.tasks import tarefa_importar_ids_shopee
+    tarefa_importar_ids_shopee.delay(item_ids)
+
+    logger.info(
+        "Importação de %d IDs Shopee (via texto) enfileirada pelo admin",
+        len(item_ids),
+        extra={"total": len(item_ids)},
+    )
+    return RespostaBase.sucesso({"enfileirados": len(item_ids)})

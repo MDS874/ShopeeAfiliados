@@ -113,3 +113,15 @@ class AdminDashboardGerencial(BaseModel):
     usuarios_por_plano: list[AdminUsuariosPorPlano]
     cadastros_por_dia: list[AdminUsuariosPorDia]
     publicacoes_por_dia: list[AdminPublicacoesPorDia]
+
+
+# ── Feature Flags ──────────────────────────────────────────────────────────────
+
+class FeatureFlag(BaseModel):
+    nome: str
+    descricao: str
+    ativo: bool
+
+
+class AtualizarFeatureFlag(BaseModel):
+    ativo: bool

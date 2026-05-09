@@ -14,8 +14,13 @@ import PaginaNaoEncontrada from './paginas/NaoEncontrada'
 import PaginaAdminDashboard from './paginas/admin/AdminDashboard'
 import PaginaAdminUsuarios from './paginas/admin/AdminUsuarios'
 import PaginaAdminUsuarioDetalhe from './paginas/admin/AdminUsuarioDetalhe'
+import PaginaAdminConfig from './paginas/admin/AdminConfig'
 import PaginaWhatsApp from './paginas/WhatsApp'
 import PaginaOfertas from './paginas/Ofertas'
+import PaginaMonitoramento from './paginas/Monitoramento'
+import PaginaCampanhas from './paginas/Campanhas'
+import PaginaCarregarProdutos from './paginas/CarregarProdutos'
+import PaginaListaEnvio from './paginas/ListaEnvio'
 
 /**
  * Aguarda o Zustand persist reidratar o estado do localStorage
@@ -97,6 +102,10 @@ export default function App() {
               <Route path="grupos" element={<PaginaGrupos />} />
               <Route path="personas" element={<PaginaPersonas />} />
               <Route path="ofertas" element={<PaginaOfertas />} />
+              <Route path="carregar-produtos" element={<RotaAdmin><PaginaCarregarProdutos /></RotaAdmin>} />
+              <Route path="campanhas" element={<PaginaCampanhas />} />
+              <Route path="monitoramento" element={<PaginaMonitoramento />} />
+              <Route path="lista-envio" element={<PaginaListaEnvio />} />
               <Route path="cobranca" element={<PaginaCobranca />} />
 
               {/* Rotas admin (dentro do layout autenticado, com guard extra) */}
@@ -104,6 +113,7 @@ export default function App() {
               <Route path="admin/dashboard" element={<RotaAdmin><PaginaAdminDashboard /></RotaAdmin>} />
               <Route path="admin/usuarios" element={<RotaAdmin><PaginaAdminUsuarios /></RotaAdmin>} />
               <Route path="admin/usuarios/:id" element={<RotaAdmin><PaginaAdminUsuarioDetalhe /></RotaAdmin>} />
+              <Route path="admin/config" element={<RotaAdmin><PaginaAdminConfig /></RotaAdmin>} />
             </Route>
 
             {/* 404 */}

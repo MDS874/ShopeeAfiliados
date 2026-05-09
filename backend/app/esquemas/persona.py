@@ -9,6 +9,14 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class FetchProfile(BaseModel):
+    """Perfil opcional de busca/filtro avançado por persona."""
+
+    category_ids: list[int] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    min_commission: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+
+
 # ── Persona ───────────────────────────────────────────────────────────────────
 
 class PersonaCriar(BaseModel):
@@ -18,6 +26,8 @@ class PersonaCriar(BaseModel):
     categorias_interesse: list[str] = Field(min_length=1, max_length=20)
     tom_de_voz: str = Field(min_length=10, max_length=500)
     pontuacao_minima: float = Field(default=6.0, ge=0.0, le=10.0)
+    min_comissao: float = Field(default=5.0, ge=0.0, le=100.0)
+    fetch_profile: Optional[FetchProfile] = None
 
 
 class PersonaAtualizar(BaseModel):
@@ -27,6 +37,8 @@ class PersonaAtualizar(BaseModel):
     categorias_interesse: Optional[list[str]] = None
     tom_de_voz: Optional[str] = Field(None, min_length=10, max_length=500)
     pontuacao_minima: Optional[float] = Field(None, ge=0.0, le=10.0)
+    min_comissao: Optional[float] = Field(None, ge=0.0, le=100.0)
+    fetch_profile: Optional[FetchProfile] = None
     ativa: Optional[bool] = None
 
 
@@ -40,6 +52,8 @@ class PersonaResposta(BaseModel):
     categorias_interesse: list[str]
     tom_de_voz: str
     pontuacao_minima: float
+    min_comissao: float
+    fetch_profile: Optional[FetchProfile] = None
     ativa: bool
     criado_em: datetime
     total_grupos: Optional[int] = None

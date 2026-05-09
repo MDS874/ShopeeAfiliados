@@ -6,6 +6,7 @@ import type {
   AdminPersonaResumo,
   AdminGrupoResumo,
   AdminDashboardGerencial,
+  FeatureFlag,
 } from '../tipos'
 
 export const adminServico = {
@@ -44,6 +45,35 @@ export const adminServico = {
     const { data } = await api.get<RespostaBase<AdminDashboardGerencial>>('/admin/dashboard', {
       params: dias ? { dias } : undefined,
     })
+    return data
+  },
+
+  async listarFlags(): Promise<RespostaBase<FeatureFlag[]>> {
+    const { data } = await api.get<RespostaBase<FeatureFlag[]>>('/admin/flags')
+    return data
+  },
+
+  async atualizarFlag(nome: string, ativo: boolean): Promise<RespostaBase<FeatureFlag>> {
+    const { data } = await api.patch<RespostaBase<FeatureFlag>>(`/admin/flags/${nome}`, { ativo })
+    return data
+  },
+
+  async importarIdsShopee(arquivo: File): Promise<RespostaBase<{ enfileirados: number }>> {
+    const form = new FormData()
+    form.append('arquivo', arquivo)
+    const { data } = await api.post<RespostaBase<{ enfileirados: number }>>(
+      '/admin/importar-ids-shopee',
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } },
+    )
+    return data
+  },
+
+  async importarIdsShopeeTexto(ids: string[]): Promise<RespostaBase<{ enfileirados: number }>> {
+    const { data } = await api.post<RespostaBase<{ enfileirados: number }>>(
+      '/admin/importar-ids-shopee-lista',
+      { ids },
+    )
     return data
   },
 }

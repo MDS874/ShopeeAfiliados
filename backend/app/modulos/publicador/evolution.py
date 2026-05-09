@@ -5,7 +5,7 @@ Usa Docker SDK Python para gerenciar containers dinamicamente.
 Implementação completa: Fase 3 (provisionamento) e Fase 4 (envio)
 
 Especificação de provisionamento (seção 9.2 do documento técnico):
-  - Imagem: evoapicloud/evolution-api:v2.3.7
+  - Imagem: evolution-api-custom:v2.3.7 (Node 20 + app v2.3.7)
   - Nome do container: evolution_{usuario_id}
   - Rede: afiliadoia_rede
   - Restart policy: unless-stopped
@@ -67,7 +67,7 @@ def provisionar_instancia(usuario_id: str, token: str) -> dict:
     try:
         cliente = docker.from_env()
         container = cliente.containers.run(
-            image="evoapicloud/evolution-api:v2.3.7",
+            image="evolution-api-custom:v2.3.7",
             name=f"evolution_{usuario_id}",
             detach=True,
             environment={
@@ -189,6 +189,33 @@ class ClienteEvolutionAPI:
             resposta.raise_for_status()
             logger.debug(
                 "Mensagem enviada para grupo %s",
+                id_grupo,
+                extra={"instancia": self.instancia},
+            )
+            return resposta.json()
+
+    async def enviar_imagem_com_legenda(
+        self,
+        id_grupo: str,
+        media_url: str,
+        legenda: str,
+    ) -> dict:
+        """
+        Envia imagem com legenda para um grupo WhatsApp.
+        Usa endpoint sendMedia da Evolution API.
+        """
+        url = f"{self.base_url}/message/sendMedia/{self.instancia}"
+        payload = {
+            "number": id_grupo,
+            "mediatype": "image",
+            "media": media_url,
+            "caption": legenda,
+        }
+        async with httpx.AsyncClient(timeout=30.0) as cliente:
+            resposta = await cliente.post(url, json=payload, headers=self._headers())
+            resposta.raise_for_status()
+            logger.debug(
+                "Imagem com legenda enviada para grupo %s",
                 id_grupo,
                 extra={"instancia": self.instancia},
             )

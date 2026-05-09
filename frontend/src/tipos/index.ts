@@ -70,11 +70,18 @@ export interface LimitePlanoResposta {
   publicacoes_hoje: number
   publicacoes_max_dia: number
   marketplaces_disponiveis: string[]
+  features_disponiveis: string[]
   trial_ativo: boolean
   trial_expira_em: string | null
 }
 
 // ── Persona ─────────────────────────────────────────────────────────────────
+
+export interface PersonaFetchProfile {
+  category_ids: number[]
+  keywords: string[]
+  min_commission?: number | null
+}
 
 export interface PersonaCriar {
   nome: string
@@ -82,20 +89,24 @@ export interface PersonaCriar {
   categorias_interesse: string[]
   tom_de_voz: string
   pontuacao_minima: number
+  min_comissao: number
+  fetch_profile?: PersonaFetchProfile | null
 }
 
 export type PersonaAtualizar = Partial<PersonaCriar>
 
 export interface PersonaResposta {
   id: string
-  usuario_id: string
   nome: string
   descricao_perfil: string
   categorias_interesse: string[]
   tom_de_voz: string
   pontuacao_minima: number
+  min_comissao: number
+  fetch_profile?: PersonaFetchProfile | null
   ativa: boolean
   criado_em: string
+  total_grupos?: number
 }
 
 // ── Grupo ───────────────────────────────────────────────────────────────────
@@ -307,6 +318,12 @@ export interface AdminDashboardGerencial {
   publicacoes_por_dia: AdminPublicacoesPorDia[]
 }
 
+export interface FeatureFlag {
+  nome: string
+  descricao: string
+  ativo: boolean
+}
+
 // ── WhatsApp ─────────────────────────────────────────────────────────────
 
 export type StatusWhatsapp = 'pendente' | 'conectado' | 'desconectado'
@@ -427,4 +444,143 @@ export interface ScraperResultado {
   erros?: number
   marketplace?: string
   mensagem?: string
+}
+
+// ── Shopee ───────────────────────────────────────────────────────────────
+
+export type StatusProdutoShopee = 'pendente' | 'aprovado' | 'rejeitado' | 'enviado'
+export type OrigemProduto = 'api' | 'monitoramento' | 'manual'
+
+export interface ProdutoShopeeResposta {
+  id: string
+  shopee_product_id: string
+  nome: string
+  url_imagem: string | null
+  preco_original: number | null
+  preco_com_desconto: number
+  percentual_desconto: number | null
+  percentual_comissao: number
+  valor_comissao: number | null
+  link_afiliado: string | null
+  categoria: string | null
+  tags: string[]
+  status: StatusProdutoShopee
+  origem: OrigemProduto
+  avaliacao: number | null
+  quantidade_vendida: number | null
+  expira_em: string | null
+}
+
+export interface AnaliseProdutoPersonaResposta {
+  id: string
+  produto_id: string
+  persona_id: string
+  persona_nome: string
+  relevante: boolean
+  pontuacao_relevancia: number
+  justificativa: string | null
+  texto_gerado: string | null
+  criado_em: string
+}
+
+export interface ProdutoComAnalisesResposta extends ProdutoShopeeResposta {
+  analises: AnaliseProdutoPersonaResposta[]
+  total_analises: number
+  analises_relevantes: number
+}
+
+export interface CampanhaShopeeResposta {
+  id: string
+  persona_id: string
+  nome: string
+  max_membros_por_grupo: number
+  horario_inicio_envio: string | null
+  horario_fim_envio: string | null
+  max_envios_por_dia: number
+  ativo: boolean
+  total_grupos: number
+}
+
+export interface CampanhaShopeeCriar {
+  persona_id: string
+  nome: string
+  max_membros_por_grupo?: number
+  horario_inicio_envio?: string
+  horario_fim_envio?: string
+  max_envios_por_dia?: number
+}
+
+export interface CampanhaShopeeAtualizar {
+  nome?: string
+  max_membros_por_grupo?: number
+  horario_inicio_envio?: string
+  horario_fim_envio?: string
+  max_envios_por_dia?: number
+  ativo?: boolean
+}
+
+export type StatusGrupoCampanha = 'aberto' | 'cheio' | 'criando'
+
+export interface GrupoWhatsAppCampanhaResposta {
+  id: string
+  campanha_id: string
+  numero: number
+  nome_exibicao: string | null
+  id_grupo_whatsapp: string | null
+  status: StatusGrupoCampanha
+  total_membros: number
+}
+
+export interface GrupoWhatsAppEvolution {
+  id: string
+  persona_id: string
+  id_grupo_whatsapp: string
+  nome: string
+  membros_estimados: number | null
+  ativo: boolean
+}
+
+export interface GrupoMonitoradoShopee {
+  id: number
+  group_jid: string
+  nome_grupo: string | null
+  ativo: boolean
+  capturar_todas_mensagens: boolean
+}
+
+export interface AtividadeMonitoramentoShopee {
+  total_mensagens: number
+  mensagens_com_shopee: number
+  produtos_clonados: number
+}
+
+// ── Produtos Capturados (via grupos monitorados) ─────────────────────────────
+
+export type StatusConversaoProduto = 'pendente' | 'sucesso' | 'erro'
+
+export interface ProdutoCapturadoResposta {
+  id: number
+  url_original: string
+  url_afiliado: string | null
+  item_id: number | null
+  nome_produto: string | null
+  status_conversao: StatusConversaoProduto
+  erro_conversao: string | null
+  enviado_para_grupos: boolean
+  criado_em: string
+  produto_shopee_id: string | null
+  produto_nome: string | null
+  produto_imagem: string | null
+  produto_preco: number | null
+  produto_preco_original: number | null
+  produto_percentual_desconto: number | null
+  produto_comissao: number | null
+  produto_valor_comissao: number | null
+  produto_link_afiliado: string | null
+  produto_status: string | null
+  produto_categoria: string | null
+  produto_tags: string[]
+  produto_avaliacao: number | null
+  produto_quantidade_vendida: number | null
+  produto_expira_em: string | null
 }

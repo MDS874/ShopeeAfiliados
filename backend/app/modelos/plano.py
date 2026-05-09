@@ -54,6 +54,13 @@ class Plano(Base, ModeloBase):
         comment="Lista de marketplaces permitidos: ['ml', 'amazon', 'shopee']",
     )
 
+    features_permitidas: Mapped[list[str]] = mapped_column(
+        ARRAY(String),
+        nullable=False,
+        server_default="{}",
+        comment="Features habilitadas: ['scraping_shopee_auto', 'coleta_shopee_por_ids', 'clonagem_grupos']",
+    )
+
     max_publicacoes_dia: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -104,3 +111,7 @@ class Plano(Base, ModeloBase):
     def permite_marketplace(self, marketplace: str) -> bool:
         """True se o marketplace informado está permitido no plano."""
         return marketplace in self.marketplaces_permitidos
+
+    def permite_feature(self, feature: str) -> bool:
+        """True se a feature está disponível neste plano."""
+        return feature in (self.features_permitidas or [])

@@ -9,7 +9,8 @@ import uuid
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, ForeignKey, Numeric, String, Text
-from sqlalchemy.dialects.postgresql import ARRAY, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.modelos.base import Base, ModeloBase, MixinIsolamentoUsuario
@@ -68,6 +69,19 @@ class Persona(Base, ModeloBase, MixinIsolamentoUsuario):
         comment="Pontuação mínima (0-10) para aprovar oferta para esta persona",
     )
 
+    min_comissao: Mapped[float] = mapped_column(
+        Numeric(5, 2),
+        nullable=False,
+        default=5.0,
+        comment="Comissão mínima (%) aceita para esta persona no pré-filtro",
+    )
+
+    fetch_profile: Mapped[dict | None] = mapped_column(
+        MutableDict.as_mutable(JSONB),
+        nullable=True,
+        comment="Perfil opcional de busca: category_ids, keywords e min_commission override",
+    )
+
     ativa: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
@@ -106,3 +120,18 @@ class Persona(Base, ModeloBase, MixinIsolamentoUsuario):
         proprias = {c.lower() for c in self.categorias_interesse}
         oferta = {c.lower() for c in categorias_oferta}
         return bool(proprias & oferta)
+
+    def min_comissao_efetiva(self) -> float:
+        """
+        Regra de negócio:
+          effective_min_commission = max(persona.min_comissao, fetch_profile.min_commission se existir)
+        """
+        base = float(self.min_comissao or 0.0)
+        if isinstance(self.fetch_profile, dict):
+            override = self.fetch_profile.get("min_commission")
+            if override is not None:
+                try:
+                    return max(base, float(override))
+                except (TypeError, ValueError):
+                    return base
+        return base

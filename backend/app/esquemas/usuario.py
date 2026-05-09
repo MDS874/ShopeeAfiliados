@@ -88,5 +88,6 @@ class LimitePlanoResposta(BaseModel):
     publicacoes_hoje: int
     publicacoes_max_dia: int
     marketplaces_disponiveis: list[str]
+    features_disponiveis: list[str]
     trial_ativo: bool
     trial_expira_em: Optional[datetime]

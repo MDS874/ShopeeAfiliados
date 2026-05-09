@@ -8,6 +8,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +22,15 @@ from app.esquemas.persona import (
 
 roteador = APIRouter()
 logger = logging.getLogger("afiliadoia.personas")
+
+
+# ── Schema para identificação de categorias ───────────────────────────
+
+class IdentificarCategoriasEntrada(BaseModel):
+    nome: str
+    descricao_perfil: str
+    categorias_interesse: list[str] = []
+    tom_de_voz: str = ""
 
 
 # ── Helper: garantir ownership ────────────────────────────────────────
@@ -48,6 +58,43 @@ async def _obter_grupo_da_persona(grupo_id: UUID, persona_id: UUID, sessao: Asyn
     if not grupo:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Grupo não encontrado.")
     return grupo
+
+
+# ── Identificação de categorias via IA ────────────────────────────────
+
+@roteador.post(
+    "/identificar-categorias",
+    response_model=RespostaBase[dict],
+    summary="Identificar categorias Shopee relevantes para a persona via IA (3 etapas)",
+)
+async def identificar_categorias_ia(
+    dados: IdentificarCategoriasEntrada,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """
+    Realiza 3 chamadas ao Gemini para identificar as categorias Shopee mais relevantes
+    para o perfil da persona, refinando progressivamente: L1 → L2 → L3.
+    Retorna category_ids no mesmo formato usado por fetch_category_ids da persona.
+    """
+    from app.modulos.classificador.identificador_categorias import identificar_categorias_ia as _identificar
+
+    persona_dict = {
+        "nome": dados.nome,
+        "descricao_perfil": dados.descricao_perfil,
+        "categorias_interesse": dados.categorias_interesse,
+        "tom_de_voz": dados.tom_de_voz,
+    }
+
+    try:
+        resultado = await _identificar(persona_dict, sessao)
+        return RespostaBase.sucesso(resultado)
+    except Exception as exc:
+        logger.error("Erro ao identificar categorias via IA: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Erro ao consultar IA: {str(exc)}",
+        )
 
 
 # ── Personas ───────────────────────────────────────────────────────────────
@@ -148,6 +195,8 @@ async def criar_persona(
         categorias_interesse=dados.categorias_interesse,
         tom_de_voz=dados.tom_de_voz,
         pontuacao_minima=dados.pontuacao_minima,
+        min_comissao=dados.min_comissao,
+        fetch_profile=dados.fetch_profile.model_dump() if dados.fetch_profile else None,
     )
     sessao.add(nova_persona)
     await sessao.commit()
@@ -198,9 +247,13 @@ async def atualizar_persona(
     """Atualiza campos da persona. Apenas campos enviados são alterados."""
     persona = await _obter_persona_do_usuario(persona_id, usuario.id, sessao)
 
+    from sqlalchemy.orm.attributes import flag_modified
+
     campos = dados.model_dump(exclude_unset=True)
     for campo, valor in campos.items():
         setattr(persona, campo, valor)
+        if campo == "fetch_profile":
+            flag_modified(persona, "fetch_profile")
 
     await sessao.commit()
     await sessao.refresh(persona)

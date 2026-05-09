@@ -141,6 +141,7 @@ async def verificar_limites(
         publicacoes_hoje=pubs_hoje or 0,
         publicacoes_max_dia=plano.max_publicacoes_dia,
         marketplaces_disponiveis=plano.marketplaces_permitidos,
+        features_disponiveis=plano.features_permitidas or [],
         trial_ativo=_em_trial(usuario),
         trial_expira_em=usuario.trial_expira_em,
     )

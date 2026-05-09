@@ -57,11 +57,22 @@ class Configuracoes(BaseSettings):
 
     # ── Google Gemini ─────────────────────────────────────
     gemini_api_key: str
+    gemini_model: str = "gemini-2.5-flash"
 
     # ── Mercado Livre OAuth2 ──────────────────────────────
     ml_client_id: str = ""
     ml_client_secret: str = ""
     ml_redirect_uri: str = "https://localhost:8000/auth/ml/callback"
+
+    # ── Shopee Afiliados ──────────────────────────────────
+    shopee_app_id: str = ""
+    shopee_secret_key: str = ""
+    shopee_mock: bool = False
+    shopee_base_url: str = "https://open-api.affiliate.shopee.com.br"
+    shopee_fetch_interval_minutes: int = 60
+    shopee_max_produtos_por_busca: int = 100
+    shopee_comissao_minima: float = 5.0
+    shopee_delay_envio_segundos: int = 30
 
     # ── Scraper Service ───────────────────────────────────
     scraper_url: str = "http://localhost:9000"    # Chave compartilhada para autenticar chamadas backend→scraper (header X-API-Key)

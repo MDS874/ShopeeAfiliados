@@ -15,6 +15,9 @@ from app.modelos.oferta import Oferta
 from app.modelos.classificacao_ia import ClassificacaoIA
 from app.modelos.publicacao import Publicacao, StatusPublicacao
 from app.modelos.metrica import Metrica
+from app.modelos.categoria_shopee import CategoriaShopee, SubCategoriaShopee, Nivel3CategoriaShopee
+from app.modelos.grupo_monitorado import GrupoMonitoradoAuto
+from app.modelos.mensagem_capturada import MensagemCapturada, MarketplaceCaptura
 
 __all__ = [
     "Base", "ModeloBase", "MixinIsolamentoUsuario",
@@ -29,5 +32,8 @@ __all__ = [
     "ClassificacaoIA",
     "Publicacao", "StatusPublicacao",
     "Metrica",
+    "CategoriaShopee", "SubCategoriaShopee", "Nivel3CategoriaShopee",
+    "GrupoMonitoradoAuto",
+    "MensagemCapturada", "MarketplaceCaptura",
 ]
 

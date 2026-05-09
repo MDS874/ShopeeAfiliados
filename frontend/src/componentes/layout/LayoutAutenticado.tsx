@@ -10,22 +10,69 @@ import {
   BarChart3,
   Smartphone,
   Tag,
+  Radio,
+  Megaphone,
+  Settings,
+  Package,
+  QrCode,
+  Cog,
+  ListChecks,
 } from 'lucide-react'
 import { useAuthStore } from '../../contextos/authStore'
 import clsx from 'clsx'
 
-const navegacao = [
+type NavItemEntry = {
+  type?: 'item'
+  href: string
+  label: string
+  icone: React.ElementType
+  disabled?: boolean
+}
+
+type NavGroupEntry = {
+  type: 'group'
+  label: string
+  icone: React.ElementType
+  items: NavItemEntry[]
+}
+
+type NavEntry = NavItemEntry | NavGroupEntry
+
+function isGroup(entry: NavEntry): entry is NavGroupEntry {
+  return entry.type === 'group'
+}
+
+const navegacao: NavEntry[] = [
   { href: '/dashboard', label: 'Dashboard', icone: LayoutDashboard },
-  { href: '/whatsapp', label: 'WhatsApp', icone: Smartphone },
-  { href: '/grupos', label: 'Grupos', icone: MessageSquare },
-  { href: '/personas', label: 'Personas', icone: Bot },
   { href: '/ofertas', label: 'Ofertas', icone: Tag },
-  { href: '/cobranca', label: 'Plano', icone: CreditCard },
+  { href: '/carregar-produtos', label: 'Carregar produtos', icone: Package },
+  {
+    type: 'group',
+    label: 'Operação',
+    icone: Cog,
+    items: [
+      { href: '/personas', label: 'Personas', icone: Bot },
+      { href: '/monitoramento', label: 'Monitoramento', icone: Radio },
+      { href: '/campanhas', label: 'Campanhas', icone: Megaphone },
+      { href: '/lista-envio', label: 'Lista de Envio', icone: ListChecks },
+    ],
+  },
+  {
+    type: 'group',
+    label: 'WhatsApp',
+    icone: Smartphone,
+    items: [
+      { href: '/whatsapp', label: 'Conectar', icone: QrCode },
+      { href: '/grupos', label: 'Grupos', icone: MessageSquare },
+    ],
+  },
+  { href: '/cobranca', label: 'Planos', icone: CreditCard },
 ]
 
 const navegacaoAdmin = [
   { href: '/admin/dashboard', label: 'Gerencial', icone: BarChart3 },
   { href: '/admin/usuarios', label: 'Usuários', icone: Users },
+  { href: '/admin/config', label: 'Configurações', icone: Settings },
 ]
 
 export default function LayoutAutenticado() {
@@ -48,24 +95,74 @@ export default function LayoutAutenticado() {
         </div>
 
         {/* Links */}
-        <nav className="flex-1 py-4 px-3 space-y-1 overflow-y-auto">
-          {navegacao.map(({ href, label, icone: Icone }) => (
-            <NavLink
-              key={href}
-              to={href}
-              className={({ isActive }) =>
-                clsx(
-                  'flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-colors',
-                  isActive
-                    ? 'bg-brand-50 text-brand-700 font-medium'
-                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
-                )
-              }
-            >
-              <Icone className="w-5 h-5" />
-              {label}
-            </NavLink>
-          ))}
+        <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto">
+          {navegacao.map((entry, idx) => {
+            if (isGroup(entry)) {
+              const { label, icone: GrupoIcone, items } = entry
+              return (
+                <div key={idx} className="pt-3">
+                  <div className="pb-1 px-3">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
+                      <GrupoIcone className="w-3 h-3" />
+                      {label}
+                    </p>
+                  </div>
+                  {items.map(({ href, label: subLabel, icone: Icone }) => (
+                    <NavLink
+                      key={href}
+                      to={href}
+                      className={({ isActive }) =>
+                        clsx(
+                          'flex items-center gap-3 pl-6 pr-3 py-2 text-sm rounded-lg transition-colors',
+                          isActive
+                            ? 'bg-brand-50 text-brand-700 font-medium'
+                            : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                        )
+                      }
+                    >
+                      <Icone className="w-4 h-4" />
+                      {subLabel}
+                    </NavLink>
+                  ))}
+                </div>
+              )
+            }
+
+            const { href, label, icone: Icone, disabled } = entry
+
+            if (disabled) {
+              return (
+                <span
+                  key={href}
+                  className="flex items-center gap-3 px-3 py-2 text-sm rounded-lg text-gray-300 cursor-not-allowed select-none"
+                >
+                  <Icone className="w-5 h-5" />
+                  {label}
+                  <span className="ml-auto text-[9px] bg-gray-100 text-gray-400 px-1.5 py-0.5 rounded font-medium">
+                    em breve
+                  </span>
+                </span>
+              )
+            }
+
+            return (
+              <NavLink
+                key={href}
+                to={href}
+                className={({ isActive }) =>
+                  clsx(
+                    'flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-colors',
+                    isActive
+                      ? 'bg-brand-50 text-brand-700 font-medium'
+                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                  )
+                }
+              >
+                <Icone className="w-5 h-5" />
+                {label}
+              </NavLink>
+            )
+          })}
 
           {/* Seção Admin */}
           {usuario?.perfil_admin && (
