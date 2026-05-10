@@ -1,12 +1,11 @@
-"""
-Módulo: modulos/classificador/identificador_categorias.py
-Responsabilidade: Identificação automática de categorias Shopee para personas via IA.
+﻿"""
+MÃ³dulo: modulos/classificador/identificador_categorias.py
+Responsabilidade: IdentificaÃ§Ã£o automÃ¡tica de categorias canÃ´nicas para personas via IA.
 
-Fluxo de 3 etapas:
-  1. Envia todas as categorias Nível 1 → Gemini retorna as relevantes para a persona
-  2. Busca subcategorias (L2) das L1 selecionadas → Gemini filtra as relevantes
-  3. Busca níveis 3 (L3) das L2 selecionadas → Gemini filtra os relevantes
-  4. Monta lista de IDs finais no formato usado por fetch_category_ids
+Fluxo em 2 etapas (store-agnostic, usa taxonomia canÃ´nica prÃ³pria):
+  1. Envia as 16 macrocategorias â†’ Gemini seleciona as relevantes
+  2. Envia as folhas das macros selecionadas â†’ Gemini filtra as mais especÃ­ficas
+  3. Retorna IDs canÃ´nicos das folhas selecionadas
 """
 import asyncio
 import json
@@ -16,11 +15,11 @@ logger = logging.getLogger("afiliadoia.classificador.identificador_categorias")
 
 _MODELOS_CANDIDATOS = ["gemini-2.5-flash", "gemini-2.0-flash"]
 
-# Máximo de tentativas por modelo (para lidar com JSON truncado intermitente)
+# MÃ¡ximo de tentativas por modelo (para lidar com JSON truncado intermitente)
 _MAX_TENTATIVAS_POR_MODELO = 2
 
 
-# ─────────────────────────── Gemini helper ───────────────────────────
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Gemini helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def _chamar_gemini(prompt: str) -> dict:
     """Envia prompt ao Gemini e retorna o JSON parseado."""
@@ -50,20 +49,20 @@ async def _chamar_gemini(prompt: str) -> dict:
             except json.JSONDecodeError as exc:
                 ultimo_erro = exc
                 logger.warning(
-                    "JSON inválido do Gemini modelo=%s tentativa=%d/%d: %s",
+                    "JSON invÃ¡lido do Gemini modelo=%s tentativa=%d/%d: %s",
                     model_name, tentativa, _MAX_TENTATIVAS_POR_MODELO, exc,
                 )
-                # Tenta novamente com o mesmo modelo antes de avançar
+                # Tenta novamente com o mesmo modelo antes de avanÃ§ar
             except Exception as exc:
                 ultimo_erro = exc
                 logger.warning("Falha Gemini modelo=%s: %s", model_name, exc)
-                break  # Erro não-JSON: vai para o próximo modelo
+                break  # Erro nÃ£o-JSON: vai para o prÃ³ximo modelo
 
-    raise RuntimeError(f"Todos os modelos Gemini falharam. Último erro: {ultimo_erro}")
+    raise RuntimeError(f"Todos os modelos Gemini falharam. Ãšltimo erro: {ultimo_erro}")
 
 
 def _normalizar(nome: str) -> str:
-    """Normaliza nome para comparação case-insensitive sem espaços extras."""
+    """Normaliza nome para comparaÃ§Ã£o case-insensitive sem espaÃ§os extras."""
     return nome.strip().lower()
 
 
@@ -80,242 +79,133 @@ def _filtrar_validos(selecionados: list[str], disponiveis: list[str]) -> list[st
     return resultado
 
 
-# ─────────────────────────── Prompts ────────────────────────────────
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ Prompts â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-def _prompt_nivel1(persona: dict, categorias: list[str]) -> str:
-    lista = "\n".join(f"- {c}" for c in categorias)
-    cats_interesse = ", ".join(persona.get("categorias_interesse") or []) or "Não informado"
-    return f"""Você é especialista em categorização de produtos e-commerce brasileiro.
-Analise o perfil de uma persona de marketing de afiliados e identifique quais categorias de produtos fazem sentido para ela.
+def _prompt_macros(persona: dict, macros: list[str]) -> str:
+    lista = "\n".join(f"- {m}" for m in macros)
+    cats = ", ".join(persona.get("categorias_interesse") or []) or "NÃ£o informado"
+    return f"""VocÃª Ã© especialista em e-commerce brasileiro e marketing de afiliados.
+Analise o perfil de uma persona e identifique quais macrocategorias de produtos sÃ£o relevantes.
 
 ## Perfil da Persona
 Nome: {persona['nome']}
-Descrição: {persona['descricao_perfil']}
-Categorias de interesse declaradas: {cats_interesse}
-Tom de voz: {persona.get('tom_de_voz') or 'Informal'}
+DescriÃ§Ã£o: {persona['descricao_perfil']}
+Categorias de interesse declaradas: {cats}
 
-## Categorias disponíveis (Nível 1 — categorias principais)
+## Macrocategorias disponÃ­veis
 {lista}
 
 ## Tarefa
-Selecione as categorias de Nível 1 que são relevantes para esta persona.
-Critério: inclua se a persona compraria, se interessaria ou se relacionaria com produtos desta categoria — mesmo que indiretamente (ex: persona fitness inclui Roupas e Calçados, Esportes e Lazer, Saúde e Beleza).
-Prefira inclusão: quando houver dúvida, inclua. Exclua apenas categorias que claramente não se aplicam (ex: perfil de beleza não inclui Ferramentas e Construção ou Automóveis).
+Selecione as macrocategorias relevantes para esta persona.
+Inclua quando hÃ¡ relaÃ§Ã£o direta OU indireta (ex: persona fitness inclui Moda Esportiva, SaÃºde e Bem-estar, Tecnologia).
+Exclua apenas categorias que claramente nÃ£o se aplicam.
+Use o nome EXATO conforme listado.
 
-Retorne APENAS este JSON (sem texto adicional):
-{{"categorias": ["nome exato da categoria 1", "nome exato da categoria 2"]}}"""
+Retorne APENAS este JSON:
+{{"macros": ["nome exato 1", "nome exato 2"]}}"""
 
 
-def _prompt_nivel2(persona: dict, subs_por_categoria: dict[str, list[str]]) -> str:
+def _prompt_folhas(persona: dict, folhas_por_macro: dict[str, list[str]]) -> str:
     linhas = []
-    for cat, subs in subs_por_categoria.items():
-        linhas.append(f"\n**{cat}**:")
-        for s in subs:
-            linhas.append(f"  - {s}")
+    for macro, folhas in folhas_por_macro.items():
+        linhas.append(f"\n**{macro}**:")
+        for f in folhas:
+            linhas.append(f"  - {f}")
     lista = "\n".join(linhas)
-    cats_interesse = ", ".join(persona.get("categorias_interesse") or []) or "Não informado"
-    return f"""Você é especialista em categorização de produtos e-commerce brasileiro.
-Refine a seleção de categorias para uma persona de marketing de afiliados.
+    cats = ", ".join(persona.get("categorias_interesse") or []) or "NÃ£o informado"
+    return f"""VocÃª Ã© especialista em e-commerce brasileiro e marketing de afiliados.
+Refine a seleÃ§Ã£o de categorias para uma persona de marketing de afiliados.
 
 ## Perfil da Persona
 Nome: {persona['nome']}
-Descrição: {persona['descricao_perfil']}
-Categorias de interesse: {cats_interesse}
+DescriÃ§Ã£o: {persona['descricao_perfil']}
+Categorias de interesse: {cats}
 
-## Subcategorias disponíveis (Nível 2, agrupadas por categoria principal)
+## Categorias disponÃ­veis (agrupadas por macrocategoria)
 {lista}
 
 ## Tarefa
-Selecione as subcategorias (Nível 2) que são relevantes para esta persona.
-Inclua todas as subcategorias onde a persona claramente compraria produtos.
-Use o nome EXATO conforme listado acima.
+Selecione as categorias especÃ­ficas que esta persona realmente compraria ou se interessaria.
+Se quase todas as categorias de uma macro sÃ£o relevantes, inclua todas.
+Use o nome EXATO conforme listado.
 
-Retorne APENAS este JSON (sem texto adicional):
-{{"subcategorias": ["nome exato da subcategoria 1", "nome exato da subcategoria 2"]}}"""
-
-
-def _prompt_nivel3(persona: dict, n3_por_subcategoria: dict[str, list[str]]) -> str:
-    linhas = []
-    for sub, ns in n3_por_subcategoria.items():
-        linhas.append(f"\n**{sub}**:")
-        for n in ns:
-            linhas.append(f"  - {n}")
-    lista = "\n".join(linhas)
-    cats_interesse = ", ".join(persona.get("categorias_interesse") or []) or "Não informado"
-    return f"""Você é especialista em categorização de produtos e-commerce brasileiro.
-Faça a seleção final de categorias de nível 3 para uma persona de marketing de afiliados.
-
-## Perfil da Persona
-Nome: {persona['nome']}
-Descrição: {persona['descricao_perfil']}
-Categorias de interesse: {cats_interesse}
-
-## Categorias Nível 3 disponíveis (agrupadas por subcategoria)
-{lista}
-
-## Tarefa
-Selecione os níveis 3 relevantes para esta persona.
-Se quase todos os itens de uma subcategoria são relevantes, selecione todos.
-Se apenas alguns são relevantes, selecione apenas esses.
-Se nenhum item de uma subcategoria é relevante, não selecione nenhum dela.
-Use o nome EXATO conforme listado acima.
-
-Retorne APENAS este JSON (sem texto adicional):
-{{"niveis3": ["nome exato do nível 3 A", "nome exato do nível 3 B"]}}"""
+Retorne APENAS este JSON:
+{{"categorias": ["nome exato 1", "nome exato 2"]}}"""
 
 
-# ─────────────────────────── Função principal ────────────────────────
+# â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ FunÃ§Ã£o principal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 async def identificar_categorias_ia(persona: dict, sessao) -> dict:
     """
-    Executa o fluxo de 3 etapas para identificar categorias Shopee relevantes via Gemini.
+    Executa o fluxo em 2 etapas para identificar categorias canÃ´nicas via Gemini.
 
     Args:
-        persona: dicionário com keys: nome, descricao_perfil, categorias_interesse, tom_de_voz
+        persona: dicionÃ¡rio com keys: nome, descricao_perfil, categorias_interesse
         sessao: AsyncSession do SQLAlchemy
 
     Returns:
         {
-          "category_ids": list[int],   # IDs no formato fetch_category_ids
+          "category_ids": list[int],   # IDs canÃ´nicos das folhas selecionadas
           "total": int,
-          "categorias_l1": list[str],
-          "subcategorias_l2": list[str],
-          "niveis3_l3": list[str],
+          "macros": list[str],
+          "categorias": list[str],
         }
     """
     from sqlalchemy import select
-    from app.modelos.categoria_shopee import (
-        CategoriaShopee,
-        SubCategoriaShopee,
-        Nivel3CategoriaShopee,
+    from app.modelos.categoria import Categoria
+
+    # â”€â”€â”€ ETAPA 1: Macros â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    res_macros = await sessao.execute(
+        select(Categoria)
+        .where(Categoria.parent_id.is_(None))
+        .order_by(Categoria.ordem, Categoria.nome)
     )
+    todas_macros = res_macros.scalars().all()
+    nomes_macros = [m.nome for m in todas_macros]
 
-    # ─── ETAPA 1: Nível 1 ──────────────────────────────────────────────────
-    res_l1 = await sessao.execute(
-        select(CategoriaShopee).order_by(CategoriaShopee.categoria)
+    logger.info("Etapa 1: enviando %d macros ao Gemini", len(nomes_macros))
+    resp1 = await _chamar_gemini(_prompt_macros(persona, nomes_macros))
+    selecionadas_macros = _filtrar_validos(resp1.get("macros") or [], nomes_macros)
+    logger.info("Etapa 1 concluÃ­da: %d macros: %s", len(selecionadas_macros), selecionadas_macros)
+
+    if not selecionadas_macros:
+        return {"category_ids": [], "total": 0, "macros": [], "categorias": []}
+
+    # â”€â”€â”€ ETAPA 2: Folhas â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    ids_macros = [m.id for m in todas_macros if m.nome in selecionadas_macros]
+
+    res_folhas = await sessao.execute(
+        select(Categoria)
+        .where(Categoria.parent_id.in_(ids_macros))
+        .order_by(Categoria.parent_id, Categoria.ordem, Categoria.nome)
     )
-    todas_l1 = res_l1.scalars().all()
-    nomes_l1 = [c.categoria for c in todas_l1]
+    todas_folhas = res_folhas.scalars().all()
+    nomes_folhas = [f.nome for f in todas_folhas]
 
-    logger.info("Etapa 1: enviando %d categorias L1 ao Gemini", len(nomes_l1))
-    resp1 = await _chamar_gemini(_prompt_nivel1(persona, nomes_l1))
-    selecionadas_l1 = _filtrar_validos(resp1.get("categorias") or [], nomes_l1)
-    logger.info("Etapa 1 concluída: %d L1 selecionadas: %s", len(selecionadas_l1), selecionadas_l1)
-
-    if not selecionadas_l1:
+    if not todas_folhas:
         return {
-            "category_ids": [],
-            "total": 0,
-            "categorias_l1": [],
-            "subcategorias_l2": [],
-            "niveis3_l3": [],
+            "category_ids": ids_macros,
+            "total": len(ids_macros),
+            "macros": selecionadas_macros,
+            "categorias": [],
         }
 
-    # ─── ETAPA 2: Nível 2 ──────────────────────────────────────────────────
-    ids_l1_selecionadas = [c.id for c in todas_l1 if c.categoria in selecionadas_l1]
+    macro_por_id = {m.id: m.nome for m in todas_macros}
+    folhas_por_macro: dict[str, list[str]] = {}
+    for folha in todas_folhas:
+        macro_nome = macro_por_id.get(folha.parent_id, "?")
+        folhas_por_macro.setdefault(macro_nome, []).append(folha.nome)
 
-    res_l2 = await sessao.execute(
-        select(SubCategoriaShopee)
-        .where(SubCategoriaShopee.idcategoria.in_(ids_l1_selecionadas))
-        .order_by(SubCategoriaShopee.subcategoria)
-    )
-    todas_l2 = res_l2.scalars().all()
-    nomes_l2 = [s.subcategoria for s in todas_l2]
+    logger.info("Etapa 2: enviando %d folhas ao Gemini", len(todas_folhas))
+    resp2 = await _chamar_gemini(_prompt_folhas(persona, folhas_por_macro))
+    selecionadas_folhas = _filtrar_validos(resp2.get("categorias") or [], nomes_folhas)
+    logger.info("Etapa 2 concluÃ­da: %d folhas selecionadas", len(selecionadas_folhas))
 
-    if not todas_l2:
-        # Categorias L1 sem subcategorias → retorna IDs das L1
-        ids_finais = ids_l1_selecionadas
-        return {
-            "category_ids": ids_finais,
-            "total": len(ids_finais),
-            "categorias_l1": selecionadas_l1,
-            "subcategorias_l2": [],
-            "niveis3_l3": [],
-        }
-
-    # Agrupar por categoria para o prompt
-    l1_por_id = {c.id: c.categoria for c in todas_l1}
-    subs_por_categoria: dict[str, list[str]] = {}
-    for sub in todas_l2:
-        cat_nome = l1_por_id.get(sub.idcategoria, "?")
-        subs_por_categoria.setdefault(cat_nome, []).append(sub.subcategoria)
-
-    logger.info("Etapa 2: enviando %d subcategorias L2 ao Gemini", len(todas_l2))
-    resp2 = await _chamar_gemini(_prompt_nivel2(persona, subs_por_categoria))
-    selecionadas_l2 = _filtrar_validos(resp2.get("subcategorias") or [], nomes_l2)
-    logger.info("Etapa 2 concluída: %d L2 selecionadas", len(selecionadas_l2))
-
-    if not selecionadas_l2:
-        # Fallback: sem subcategorias → usar IDs das L1
-        return {
-            "category_ids": ids_l1_selecionadas,
-            "total": len(ids_l1_selecionadas),
-            "categorias_l1": selecionadas_l1,
-            "subcategorias_l2": [],
-            "niveis3_l3": [],
-        }
-
-    # ─── ETAPA 3: Nível 3 ──────────────────────────────────────────────────
-    ids_l2_selecionadas = [s.id for s in todas_l2 if s.subcategoria in selecionadas_l2]
-
-    res_l3 = await sessao.execute(
-        select(Nivel3CategoriaShopee)
-        .where(Nivel3CategoriaShopee.idsubcategoria.in_(ids_l2_selecionadas))
-        .order_by(Nivel3CategoriaShopee.nivel3)
-    )
-    todos_l3 = res_l3.scalars().all()
-    nomes_l3 = [n.nivel3 for n in todos_l3]
-
-    # IDs de L2 que não têm filhos L3
-    ids_l2_com_l3 = {n.idsubcategoria for n in todos_l3}
-    ids_l2_sem_l3 = [sid for sid in ids_l2_selecionadas if sid not in ids_l2_com_l3]
-
-    if not todos_l3:
-        # Sem L3 → retornar IDs das L2 selecionadas
-        return {
-            "category_ids": ids_l2_selecionadas,
-            "total": len(ids_l2_selecionadas),
-            "categorias_l1": selecionadas_l1,
-            "subcategorias_l2": selecionadas_l2,
-            "niveis3_l3": [],
-        }
-
-    # Agrupar L3 por subcategoria para o prompt
-    l2_por_id = {s.id: s.subcategoria for s in todas_l2}
-    n3_por_subcategoria: dict[str, list[str]] = {}
-    for n3 in todos_l3:
-        sub_nome = l2_por_id.get(n3.idsubcategoria, "?")
-        n3_por_subcategoria.setdefault(sub_nome, []).append(n3.nivel3)
-
-    logger.info("Etapa 3: enviando %d níveis 3 ao Gemini", len(todos_l3))
-    resp3 = await _chamar_gemini(_prompt_nivel3(persona, n3_por_subcategoria))
-    selecionadas_l3 = _filtrar_validos(resp3.get("niveis3") or [], nomes_l3)
-    logger.info("Etapa 3 concluída: %d L3 selecionados", len(selecionadas_l3))
-
-    # ─── Montagem dos IDs finais ────────────────────────────────────────────
-    # IDs L3 selecionados pela IA
-    set_selecionadas_l3 = set(selecionadas_l3)
-    ids_l3_finais = [n.id for n in todos_l3 if n.nivel3 in set_selecionadas_l3]
-
-    # L2 com filhos L3 onde a IA não selecionou NENHUM L3 específico →
-    # fallback: incluir TODOS os L3 desta L2 (evita usar IDs de L2 que colidem
-    # numericamente com IDs de L1 no mapa plano do frontend)
-    ids_l3_fallback: list[int] = []
-    for sid in ids_l2_selecionadas:
-        if sid in ids_l2_com_l3:
-            tem_l3_selecionado = any(
-                n.idsubcategoria == sid and n.nivel3 in set_selecionadas_l3
-                for n in todos_l3
-            )
-            if not tem_l3_selecionado:
-                ids_l3_fallback.extend(n.id for n in todos_l3 if n.idsubcategoria == sid)
-
-    ids_finais = list(set(ids_l3_finais + ids_l2_sem_l3 + ids_l3_fallback))
-
+    ids_finais = [f.id for f in todas_folhas if f.nome in selecionadas_folhas]
     return {
         "category_ids": ids_finais,
         "total": len(ids_finais),
-        "categorias_l1": selecionadas_l1,
-        "subcategorias_l2": selecionadas_l2,
-        "niveis3_l3": selecionadas_l3,
+        "macros": selecionadas_macros,
+        "categorias": selecionadas_folhas,
     }
+

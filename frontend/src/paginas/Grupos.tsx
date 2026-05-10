@@ -591,13 +591,16 @@ export default function PaginaGrupos() {
   const gruposAtivos = grupos.filter((g) => g.ativo)
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Grupos WhatsApp</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Todos os seus grupos vinculados &mdash; {gruposAtivos.length} ativo(s)
-          </p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <MessageSquare className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Grupos WhatsApp</h1>
+            <p className="text-sm text-gray-500">
+              Todos os seus grupos vinculados &mdash; {gruposAtivos.length} ativo(s)
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {waConectado && (
@@ -618,6 +621,7 @@ export default function PaginaGrupos() {
           </button>
         </div>
       </div>
+      <div className="p-8">
 
       {/* Aviso: WhatsApp não conectado */}
       {waConectado === false && (
@@ -1530,6 +1534,7 @@ export default function PaginaGrupos() {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

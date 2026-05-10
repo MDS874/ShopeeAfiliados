@@ -13,7 +13,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  Info,
+  ListChecks,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -421,11 +421,14 @@ export default function PaginaListaEnvio() {
       {/* Cabeçalho */}
       <div className="bg-white border-b border-gray-200 px-6 py-4">
         <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-semibold text-gray-900">Lista de Envio</h1>
-            <p className="text-sm text-gray-500 mt-0.5">
-              Mensagens enviadas e agendadas para grupos WhatsApp
-            </p>
+          <div className="flex items-center gap-3">
+            <ListChecks className="w-5 h-5 text-brand-600" />
+            <div>
+              <h1 className="text-lg font-bold text-gray-900">Lista de Envio</h1>
+              <p className="text-sm text-gray-500 mt-0.5">
+                Mensagens enviadas e agendadas para grupos WhatsApp
+              </p>
+            </div>
           </div>
           <button
             onClick={carregar}
@@ -435,16 +438,6 @@ export default function PaginaListaEnvio() {
             <RefreshCw className={`w-4 h-4 ${carregando ? 'animate-spin' : ''}`} />
             Atualizar
           </button>
-        </div>
-
-        {/* Aviso Evolution API */}
-        <div className="mt-3 flex items-start gap-2 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-700">
-          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>
-            <strong>Alcance estimado:</strong> A contagem de membros exibe o total do grupo no momento
-            do envio. A Evolution API não retorna leituras individuais em grupos — esse dado não está
-            disponível pelo WhatsApp Business API.
-          </span>
         </div>
       </div>
 

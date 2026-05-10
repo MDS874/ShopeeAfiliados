@@ -73,12 +73,14 @@ export default function PaginaAdminConfig() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-2xl">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Configurações do Sistema</h1>
-          <p className="text-sm text-gray-500 mt-1">Ative ou pause funcionalidades em tempo real</p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <Settings className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Configurações do Sistema</h1>
+            <p className="text-sm text-gray-500">Ative ou pause funcionalidades em tempo real</p>
+          </div>
         </div>
         <button
           onClick={carregar}
@@ -89,6 +91,7 @@ export default function PaginaAdminConfig() {
           <RefreshCw className={`w-5 h-5 ${carregando ? 'animate-spin' : ''}`} />
         </button>
       </div>
+      <div className="p-6 space-y-6 max-w-2xl">
 
       {/* Feature flags */}
       <div className="card">
@@ -204,6 +207,7 @@ export default function PaginaAdminConfig() {
             {importando ? 'Enfileirando…' : 'Importar IDs'}
           </button>
         </div>
+      </div>
       </div>
     </div>
   )

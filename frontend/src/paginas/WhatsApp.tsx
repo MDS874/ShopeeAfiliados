@@ -180,16 +180,17 @@ export default function PaginaWhatsApp() {
   // ── Render ──────────────────────────────────────────────────────────
 
   return (
-    <div className="p-8">
-      <div className="mb-8">
-        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-          <Smartphone className="w-6 h-6 text-green-600" />
-          WhatsApp
-        </h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Conecte seu WhatsApp para enviar mensagens automaticamente aos seus grupos
-        </p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3 shrink-0">
+        <Smartphone className="w-5 h-5 text-brand-600" />
+        <div>
+          <h1 className="text-lg font-bold text-gray-900">WhatsApp</h1>
+          <p className="text-sm text-gray-500">
+            Conecte seu WhatsApp para enviar mensagens automaticamente aos seus grupos
+          </p>
+        </div>
       </div>
+      <div className="p-8">
 
       {/* Stepper visual */}
       <div className="flex items-center gap-3 mb-8">
@@ -403,6 +404,7 @@ export default function PaginaWhatsApp() {
             </div>
           </div>
         )}
+      </div>
       </div>
     </div>
   )

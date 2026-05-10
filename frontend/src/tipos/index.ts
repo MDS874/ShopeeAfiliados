@@ -79,15 +79,30 @@ export interface LimitePlanoResposta {
 
 export interface PersonaFetchProfile {
   category_ids: number[]
-  keywords: string[]
   min_commission?: number | null
+}
+
+export interface EstiloLinguagem {
+  tom: number        // 0=Casual, 10=Formal
+  linguagem: number  // 0=Simples, 10=Técnica
+  abordagem: number  // 0=Informativa, 10=Persuasiva
+  energia: number    // 0=Tranquila, 10=Empolgante
+  emoji: number      // 0=Sem emojis, 10=Muitos emojis
+}
+
+export const ESTILO_PADRAO: EstiloLinguagem = {
+  tom: 5,
+  linguagem: 5,
+  abordagem: 5,
+  energia: 5,
+  emoji: 5,
 }
 
 export interface PersonaCriar {
   nome: string
   descricao_perfil: string
   categorias_interesse: string[]
-  tom_de_voz: string
+  estilo_linguagem: EstiloLinguagem
   pontuacao_minima: number
   min_comissao: number
   fetch_profile?: PersonaFetchProfile | null
@@ -100,7 +115,7 @@ export interface PersonaResposta {
   nome: string
   descricao_perfil: string
   categorias_interesse: string[]
-  tom_de_voz: string
+  estilo_linguagem?: EstiloLinguagem | null
   pontuacao_minima: number
   min_comissao: number
   fetch_profile?: PersonaFetchProfile | null

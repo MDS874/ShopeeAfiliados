@@ -42,13 +42,15 @@ export default function PaginaAdminUsuarios() {
   }
 
   return (
-    <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Gerenciar Usuários</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          {usuarios.length} usuário{usuarios.length !== 1 ? 's' : ''} cadastrado{usuarios.length !== 1 ? 's' : ''}
-        </p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3 shrink-0">
+        <Users className="w-5 h-5 text-brand-600" />
+        <div>
+          <h1 className="text-lg font-bold text-gray-900">Gerenciar Usuários</h1>
+          <p className="text-sm text-gray-500">Visualize e gerencie os usuários da plataforma</p>
+        </div>
       </div>
+      <div className="p-6 space-y-6">
 
       {/* Filtros */}
       <div className="flex flex-col sm:flex-row gap-3">
@@ -165,6 +167,7 @@ export default function PaginaAdminUsuarios() {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

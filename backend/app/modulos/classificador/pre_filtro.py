@@ -32,6 +32,8 @@ class ResultadoPreFiltro:
     match_internal_tags: bool
     keyword_match: bool
     score: float
+    keyword_match_ratio: float = 0.0
+    detalhes: str | None = None
 
 
 def _normalizar_tag(v: str) -> str:
@@ -88,14 +90,20 @@ def _extrair_categoria_ids_produto(produto) -> set[int]:
 
 
 def _keywords_no_nome(nome_produto: str, keywords: list[str]) -> bool:
+    """Mantido por compatibilidade. Use _keyword_ratio para lógica de ratio."""
+    return _keyword_ratio(nome_produto, keywords) >= 1.0
+
+
+def _keyword_ratio(nome_produto: str, keywords: list[str]) -> float:
+    """Retorna a proporção de keywords encontradas no nome do produto (0.0 – 1.0)."""
     if not keywords:
-        return True
+        return 1.0
     nome = (nome_produto or "").lower()
     palavras = [k.strip().lower() for k in keywords if isinstance(k, str) and k.strip()]
     if not palavras:
-        return True
-    # Keywords obrigatórias: todas devem aparecer
-    return all(p in nome for p in palavras)
+        return 1.0
+    matches = sum(1 for p in palavras if p in nome)
+    return matches / len(palavras)
 
 
 def _min_comissao_efetiva(persona: "Persona") -> float:
@@ -143,8 +151,16 @@ def pre_filtrar_produto_persona(
     categoria_ids_profile = {
         int(cid) for cid in (profile.get("category_ids") or []) if str(cid).strip()
     }
-    produto_ids = _extrair_categoria_ids_produto(produto)
-    match_external = bool(categoria_ids_profile and (categoria_ids_profile & produto_ids))
+
+    # ── Match externo: canônico (preferido) ou Shopee IDs (fallback) ──────────
+    produto_canonical_id = getattr(produto, "categoria_canonica_id", None)
+    if produto_canonical_id is not None:
+        # Sistema canônico: IDs < 10000 (1–9999)
+        match_external = bool(categoria_ids_profile and int(produto_canonical_id) in categoria_ids_profile)
+    else:
+        # Fallback legado: interseção direta de IDs Shopee
+        produto_ids = _extrair_categoria_ids_produto(produto)
+        match_external = bool(categoria_ids_profile and (categoria_ids_profile & produto_ids))
 
     tags_persona = _para_set_lower(getattr(persona, "categorias_interesse", []) or [])
     tags_produto = _para_set_lower(getattr(produto, "tags", []) or [])
@@ -155,20 +171,6 @@ def pre_filtrar_produto_persona(
     if not match_internal and tags_persona:
         nome_lower = (getattr(produto, "nome", "") or "").lower()
         match_internal = any(t in nome_lower for t in tags_persona if len(t) >= 4)
-
-    keywords = profile.get("keywords") or []
-    keyword_match = _keywords_no_nome(getattr(produto, "nome", ""), keywords)
-    if not keyword_match:
-        return ResultadoPreFiltro(
-            False,
-            "pre_rejected_keywords",
-            min_efetiva,
-            comissao_produto,
-            match_external,
-            match_internal,
-            False,
-            0.0,
-        )
 
     if estrategia == "estrita":
         if categoria_ids_profile:
@@ -184,7 +186,7 @@ def pre_filtrar_produto_persona(
                 comissao_produto,
                 match_external,
                 match_internal,
-                True,
+                False,
                 0.0,
             )
 
@@ -195,7 +197,7 @@ def pre_filtrar_produto_persona(
             comissao_produto,
             match_external,
             match_internal,
-            True,
+            False,
             1.0,
         )
 
@@ -204,13 +206,10 @@ def pre_filtrar_produto_persona(
         score += 0.55
     if match_internal:
         score += 0.35
-    if keyword_match:
-        score += 0.10
 
-    # Threshold: 0.45 permite match_internal+keyword_match (tag/nome) sem category_ids,
-    # mas bloqueia keyword_match isolado (0.10) para evitar falsos positivos.
-    # Usa round() na comparação para evitar erros de ponto flutuante (0.35+0.10 = 0.4499...)
-    if round(score, 2) < 0.45:
+    # Threshold adaptativo por persona (default 0.45).
+    threshold = float(getattr(persona, "pre_filter_threshold", None) or 0.45)
+    if round(score, 2) < threshold:
         return ResultadoPreFiltro(
             False,
             "pre_rejected_category",
@@ -218,8 +217,9 @@ def pre_filtrar_produto_persona(
             comissao_produto,
             match_external,
             match_internal,
-            True,
+            False,
             round(score, 2),
+            detalhes=f"score={round(score, 2)} < threshold={threshold}",
         )
 
     return ResultadoPreFiltro(
@@ -229,7 +229,7 @@ def pre_filtrar_produto_persona(
         comissao_produto,
         match_external,
         match_internal,
-        True,
+        False,
         round(score, 2),
     )
 
@@ -282,3 +282,154 @@ def filtrar_personas_relevantes(
             )
 
     return personas_relevantes
+
+
+# ── Threshold adaptativo ──────────────────────────────────────────────────────
+
+_THRESHOLD_MIN = 0.25
+_THRESHOLD_MAX = 0.65
+_STEP_RELAXAR  = 0.03  # pré-filtro teria bloqueado o que a IA aprovou → relaxar
+_STEP_APERTAR  = 0.02  # pré-filtro deixou passar o que a IA rejeitou → apertar
+
+
+def ajustar_threshold_persona(persona, pre_score: float, ia_aprovou: bool) -> bool:
+    """Ajusta ``persona.pre_filter_threshold`` com base no resultado da IA.
+
+    Chamada pelo worker_ai após cada análise de IA.
+    Modifica o atributo em memória; o chamador é responsável por persistir
+    (o SQLAlchemy rastreia a mudança automaticamente dentro da sessão).
+
+    Returns:
+        True se o threshold foi alterado, False se não houve ajuste necessário.
+    """
+    threshold_atual = float(getattr(persona, "pre_filter_threshold", None) or 0.45)
+
+    if ia_aprovou and pre_score < threshold_atual:
+        # Pré-filtro teria bloqueado algo que a IA aprovou → relaxar
+        novo = max(_THRESHOLD_MIN, threshold_atual - _STEP_RELAXAR)
+    elif not ia_aprovou and pre_score >= threshold_atual:
+        # Pré-filtro deixou passar algo que a IA rejeitou → apertar
+        novo = min(_THRESHOLD_MAX, threshold_atual + _STEP_APERTAR)
+    else:
+        return False
+
+    novo = round(novo, 4)
+    persona.pre_filter_threshold = novo
+    logger.info(
+        "Threshold adaptativo ajustado",
+        extra={
+            "persona_id": str(getattr(persona, "id", "?")),
+            "threshold_anterior": threshold_atual,
+            "threshold_novo": novo,
+            "pre_score": pre_score,
+            "ia_aprovou": ia_aprovou,
+        },
+    )
+    return True
+
+
+# ── Graduação do resultado ────────────────────────────────────────────────────
+
+def classificar_resultado(pontuacao_ia: float) -> str:
+    """Converte pontuação numérica da IA em status graduado de 4 níveis.
+
+    Returns:
+        ``"aprovado_alto"``   — pontuacao >= 7.5 → envia imediatamente
+        ``"aprovado_medio"``  — pontuacao >= 5.0 → envia no próximo ciclo
+        ``"aprovado_baixo"``  — pontuacao >= 3.5 → acumula batch semanal
+        ``"rejeitado_ia"``    — pontuacao < 3.5
+    """
+    if pontuacao_ia >= 7.5:
+        return "aprovado_alto"
+    elif pontuacao_ia >= 5.0:
+        return "aprovado_medio"
+    elif pontuacao_ia >= 3.5:
+        return "aprovado_baixo"
+    return "rejeitado_ia"
+
+
+_PRIORIDADE_ENVIO: dict[str, int] = {
+    "aprovado_alto":  10,
+    "aprovado_medio":  5,
+    "aprovado_baixo":  1,
+    "rejeitado_ia":    0,
+}
+
+
+# ── Deduplicação de análises entre personas similares ────────────────────────
+
+_JACCARD_THRESHOLD_DEFAULT = 0.80
+
+
+def personas_similares(
+    persona_a: "Persona",
+    persona_b: "Persona",
+    threshold: float = _JACCARD_THRESHOLD_DEFAULT,
+) -> bool:
+    """Retorna True se o Jaccard de category_ids for >= threshold.
+
+    Personas sem category_ids configurados nunca são consideradas similares
+    (não há base de comparação suficiente).
+    """
+    profile_a = persona_a.fetch_profile or {} if isinstance(persona_a.fetch_profile, dict) else {}
+    profile_b = persona_b.fetch_profile or {} if isinstance(persona_b.fetch_profile, dict) else {}
+
+    ids_a: set[int] = set()
+    ids_b: set[int] = set()
+    for cid in (profile_a.get("category_ids") or []):
+        try:
+            ids_a.add(int(cid))
+        except (TypeError, ValueError):
+            pass
+    for cid in (profile_b.get("category_ids") or []):
+        try:
+            ids_b.add(int(cid))
+        except (TypeError, ValueError):
+            pass
+
+    if not ids_a or not ids_b:
+        return False
+
+    jaccard = len(ids_a & ids_b) / len(ids_a | ids_b)
+    return jaccard >= threshold
+
+
+def agrupar_personas_por_similaridade(
+    personas: list["Persona"],
+    threshold: float = _JACCARD_THRESHOLD_DEFAULT,
+) -> list[list["Persona"]]:
+    """Agrupa personas por similaridade de category_ids (Jaccard >= threshold).
+
+    Retorna lista de grupos, onde o primeiro elemento de cada grupo é a
+    persona "representante" (a que será enviada ao Gemini).
+
+    Complexidade: O(n²) — aceitável para o número típico de personas por usuário (≤20).
+
+    Example:
+        grupos = agrupar_personas_por_similaridade(personas)
+        for grupo in grupos:
+            representante = grupo[0]
+            resultado_ia = classificar(produto, representante)
+            for persona in grupo:
+                salvar_analise(produto, persona, resultado_ia, representante.id)
+    """
+    if not personas:
+        return []
+
+    visitados: set = set()
+    grupos: list[list["Persona"]] = []
+
+    for i, p in enumerate(personas):
+        if id(p) in visitados:
+            continue
+        grupo = [p]
+        visitados.add(id(p))
+
+        for q in personas[i + 1:]:
+            if id(q) not in visitados and personas_similares(p, q, threshold):
+                grupo.append(q)
+                visitados.add(id(q))
+
+        grupos.append(grupo)
+
+    return grupos

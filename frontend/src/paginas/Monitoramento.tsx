@@ -420,7 +420,7 @@ export default function PaginaMonitoramento() {
           <div className="flex items-center gap-2">
             <Radio className="w-5 h-5 text-brand-600" />
             <div>
-              <h1 className="text-base font-semibold text-gray-900">Monitoramento</h1>
+              <h1 className="text-lg font-bold text-gray-900">Monitoramento</h1>
               <p className="text-xs text-gray-500">
                 Selecione grupos para ver mensagens ao vivo ou ativar monitoramento automático
               </p>

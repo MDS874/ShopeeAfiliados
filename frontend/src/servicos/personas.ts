@@ -67,15 +67,13 @@ export const personasServico = {
     nome: string
     descricao_perfil: string
     categorias_interesse: string[]
-    tom_de_voz: string
   }): Promise<RespostaBase<{
     category_ids: number[]
     total: number
-    categorias_l1: string[]
-    subcategorias_l2: string[]
-    niveis3_l3: string[]
+    macros: string[]
+    categorias: string[]
   }>> {
-    // Timeout estendido: 3 chamadas Gemini (L1→L2→L3) podem levar 60-90s
+    // Timeout estendido: 2 chamadas Gemini (macros → folhas) podem levar 30-60s
     const { data } = await api.post('/personas/identificar-categorias', dados, { timeout: 120_000 })
     return data
   },

@@ -79,6 +79,14 @@ class OrigemMatch(str, enum.Enum):
     MANUAL = "manual"  # Adicionado manualmente pelo usuário
 
 
+class ResultadoGraduado(str, enum.Enum):
+    """Resultado graduado da análise de IA por intensidade de relevância."""
+    APROVADO_ALTO  = "aprovado_alto"   # pontuacao >= 7.5 → envia imediatamente
+    APROVADO_MEDIO = "aprovado_medio"  # pontuacao >= 5.0 → envia no próximo ciclo
+    APROVADO_BAIXO = "aprovado_baixo"  # pontuacao >= 3.5 → acumula batch semanal
+    REJEITADO_IA   = "rejeitado_ia"    # pontuacao < 3.5
+
+
 # ── Produto Shopee ─────────────────────────────────────────────────────────────
 
 
@@ -159,6 +167,13 @@ class ProdutoShopee(Base, ModeloBase):
         nullable=False,
         default=list,
         comment="Todos os IDs de categoria retornados pela Shopee (productCatIds)",
+    )
+
+    categoria_canonica_id: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        index=True,
+        comment="ID da categoria canônica (store-agnostic, FK → categorias.id)",
     )
 
     avaliacao: Mapped[Optional[float]] = mapped_column(
@@ -290,6 +305,15 @@ class AnaliseProdutoPersona(Base, ModeloBase):
         nullable=False,
         default=OrigemMatch.AUTO,
         comment="Origem da análise: auto (sistema) ou manual (usuário)",
+    )
+
+    resultado_graduado: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        nullable=True,
+        comment=(
+            "Resultado graduado da IA: aprovado_alto (≥7.5) | "
+            "aprovado_medio (≥5.0) | aprovado_baixo (≥3.5) | rejeitado_ia (<3.5)"
+        ),
     )
 
     # ── Relacionamentos ───────────────────────────────────────────────────
@@ -1028,6 +1052,18 @@ class SendQueue(Base):
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
         comment="Timestamp mínimo para processar este item",
+    )
+
+    prioridade_envio: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=5,
+        index=True,
+        comment=(
+            "Prioridade de envio: 10=ALTO (aprovado_alto), "
+            "5=MEDIO (aprovado_medio), 1=BAIXO (aprovado_baixo). "
+            "Worker ordena por prioridade DESC."
+        ),
     )
 
     sent_at: Mapped[Optional[datetime]] = mapped_column(

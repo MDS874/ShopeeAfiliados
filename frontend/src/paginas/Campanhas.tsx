@@ -3,6 +3,7 @@ import {
   Boxes,
   Clock3,
   Loader2,
+  Megaphone,
   Plus,
   RefreshCw,
   Send,
@@ -147,16 +148,20 @@ export default function PaginaCampanhas() {
   }
 
   return (
-    <div className="p-8 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Campanhas Shopee</h1>
-          <p className="text-sm text-gray-500 mt-1">Regras de envio automático por persona e grupos</p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <Megaphone className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Campanhas Shopee</h1>
+            <p className="text-sm text-gray-500">Regras de envio automático por persona e grupos</p>
+          </div>
         </div>
         <button className="btn-secundario" onClick={carregarCampanhas}>
           <RefreshCw className="w-4 h-4" /> Atualizar
         </button>
       </div>
+      <div className="p-8 space-y-6">
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* ── Formulário Nova Campanha ── */}
@@ -421,6 +426,7 @@ export default function PaginaCampanhas() {
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   )

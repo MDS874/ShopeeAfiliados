@@ -121,11 +121,15 @@ export default function PaginaCobranca() {
   const planoDestaque = planos.find((p) => p.nome.toLowerCase() === 'pro') ?? planos[2]
 
   return (
-    <div className="p-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Plano &amp; Cobrança</h1>
-        <p className="text-sm text-gray-500 mt-1">Gerencie sua assinatura</p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3 shrink-0">
+        <CreditCard className="w-5 h-5 text-brand-600" />
+        <div>
+          <h1 className="text-lg font-bold text-gray-900">Plano &amp; Cobrança</h1>
+          <p className="text-sm text-gray-500">Gerencie sua assinatura</p>
+        </div>
       </div>
+      <div className="p-8">
 
       {/* Plano atual + uso */}
       {limites && (
@@ -292,6 +296,7 @@ export default function PaginaCobranca() {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

@@ -116,6 +116,8 @@ def tarefa_processar_fila_envio(self) -> dict:
                         continue
 
                 # Buscar próximo item PENDING desta campanha
+                # Ordenado por prioridade DESC (ALTO=10 antes de MEDIO=5 e BAIXO=1)
+                # e depois por scheduled_after ASC (FIFO dentro da mesma prioridade)
                 res_item = await sessao.execute(
                     select(SendQueue)
                     .where(
@@ -123,7 +125,7 @@ def tarefa_processar_fila_envio(self) -> dict:
                         SendQueue.status == StatusFilaEnvio.PENDING,
                         SendQueue.scheduled_after <= agora,
                     )
-                    .order_by(SendQueue.scheduled_after.asc())
+                    .order_by(SendQueue.prioridade_envio.desc(), SendQueue.scheduled_after.asc())
                     .limit(1)
                 )
                 item = res_item.scalar_one_or_none()

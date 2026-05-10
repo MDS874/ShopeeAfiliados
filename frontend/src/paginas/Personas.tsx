@@ -1,5 +1,5 @@
-/**
- * Página de Personas — CRUD completo integrado com API /personas.
+﻿/**
+ * PÃ¡gina de Personas â€” CRUD completo integrado com API /personas.
  * Lista, cria, edita e desativa personas.
  */
 import { useEffect, useState, useCallback } from 'react'
@@ -18,19 +18,19 @@ import {
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { personasServico } from '../servicos/personas'
-import { listarCategoriasPrincipais, listarSubcategorias, listarNiveis3, listarCategorias, type CategoriaShopee, type CategoriaPrincipal, type SubcategoriaItem, type Nivel3Item } from '../servicos/categoriasShopee'
-import type { PersonaResposta, PersonaCriar } from '../tipos'
+import { listarTodasCategorias, agruparPorMacro, type CategoriaCanonica } from '../servicos/categorias'
+import type { PersonaResposta, PersonaCriar, EstiloLinguagem } from '../tipos'
+import { ESTILO_PADRAO } from '../tipos'
 import toast from 'react-hot-toast'
 
 interface FormPersona {
   nome: string
   descricao_perfil: string
   categorias_interesse: string
-  tom_de_voz: string
+  estilo_linguagem: EstiloLinguagem
   pontuacao_minima: number
   min_comissao: number
   fetch_category_ids: number[]
-  fetch_keywords: string
   fetch_min_commission: string
 }
 
@@ -38,15 +38,14 @@ const formVazio: FormPersona = {
   nome: '',
   descricao_perfil: '',
   categorias_interesse: '',
-  tom_de_voz: '',
+  estilo_linguagem: { ...ESTILO_PADRAO },
   pontuacao_minima: 6.0,
   min_comissao: 5.0,
   fetch_category_ids: [],
-  fetch_keywords: '',
   fetch_min_commission: '',
 }
 
-/** Label com ícone "?" e tooltip nativo ao passar o mouse */
+/** Label com Ã­cone "?" e tooltip nativo ao passar o mouse */
 function LabelComDica({ label, dica, obrigatorio }: { label: string; dica: string; obrigatorio?: boolean }) {
   return (
     <div className="flex items-center gap-1.5 mb-1">
@@ -60,95 +59,35 @@ function LabelComDica({ label, dica, obrigatorio }: { label: string; dica: strin
   )
 }
 
-interface SeletorCategoriasShopeeProps {
+interface SeletorCategoriasProps {
   categoriasIds: number[]
   onChange: (ids: number[]) => void
-  /** Dados do formulário da persona — necessário para o botão "Identificar com IA" */
   personaData?: {
     nome: string
     descricao_perfil: string
     categorias_interesse: string
-    tom_de_voz: string
   }
 }
 
-/** Seletor de categorias Shopee com cascata categoria -> subcategoria -> nivel3 */
-function SeletorCategoriasShopee({
+/** Seletor de categorias canÃ´nicas (store-agnostic): macros expansÃ­veis â†’ checkboxes de folhas */
+function SeletorCategorias({
   categoriasIds,
   onChange,
   personaData,
-}: SeletorCategoriasShopeeProps) {
-  const [categoriasPrincipais, setCategoriasPrincipais] = useState<CategoriaPrincipal[]>([])
-  const [subcategorias, setSubcategorias] = useState<SubcategoriaItem[]>([])
-  const [niveis3, setNiveis3] = useState<Nivel3Item[]>([])
-  const [todasCategorias, setTodasCategorias] = useState<CategoriaShopee[]>([])
-
-  const [categoriaSelecionada, setCategoriaSelecionada] = useState('')
-  const [subcategoriasSelecionadas, setSubcategoriasSelecionadas] = useState<string[]>([])
-  const [niveis3Selecionados, setNiveis3Selecionados] = useState<string[]>([])
-
+}: SeletorCategoriasProps) {
+  const [todasCategorias, setTodasCategorias] = useState<CategoriaCanonica[]>([])
+  const [macrosAbertas, setMacrosAbertas] = useState<Set<number>>(new Set())
   const [carregando, setCarregando] = useState(false)
   const [identificandoIA, setIdentificandoIA] = useState(false)
-  const [resultadoIA, setResultadoIA] = useState<{
-    categorias_l1: string[]
-    subcategorias_l2: string[]
-    niveis3_l3: string[]
-    total: number
-  } | null>(null)
+  const [resultadoIA, setResultadoIA] = useState<{ macros: string[]; categorias: string[]; total: number } | null>(null)
 
-  async function identificarComIA() {
-    if (!personaData) return
-    if (!personaData.nome.trim() || !personaData.descricao_perfil.trim()) {
-      toast.error('Preencha o Nome e a Descrição do perfil antes de identificar categorias')
-      return
-    }
-    setIdentificandoIA(true)
-    setResultadoIA(null)
-    try {
-      const resp = await personasServico.identificarCategorias({
-        nome: personaData.nome.trim(),
-        descricao_perfil: personaData.descricao_perfil.trim(),
-        categorias_interesse: personaData.categorias_interesse
-          .split(',')
-          .map((c) => c.trim())
-          .filter(Boolean),
-        tom_de_voz: personaData.tom_de_voz.trim(),
-      })
-      const resultado = resp.dados!
-      onChange(resultado.category_ids)
-      setResultadoIA({
-        categorias_l1: resultado.categorias_l1,
-        subcategorias_l2: resultado.subcategorias_l2,
-        niveis3_l3: resultado.niveis3_l3,
-        total: resultado.total,
-      })
-      toast.success(
-        resultado.total > 0
-          ? `IA identificou ${resultado.total} categoria(s) Shopee para esta persona`
-          : 'IA não encontrou categorias relevantes para esta persona',
-      )
-    } catch (e: any) {
-      const msg = e?.response?.data?.detail
-        || (e?.code === 'ECONNABORTED' ? 'A análise demorou mais que o esperado. Tente novamente.' : null)
-        || 'Erro ao identificar categorias com IA'
-      toast.error(msg)
-    } finally {
-      setIdentificandoIA(false)
-    }
-  }
-
-  // Carrega categorias principais ao montar
   useEffect(() => {
     async function carregar() {
       setCarregando(true)
       try {
-        const [respCategorias, respTodas] = await Promise.all([
-          listarCategoriasPrincipais(),
-          listarCategorias(),
-        ])
-        setCategoriasPrincipais(respCategorias.dados ?? [])
-        setTodasCategorias(respTodas.dados ?? [])
-      } catch (e) {
+        const resp = await listarTodasCategorias()
+        setTodasCategorias(resp.dados ?? [])
+      } catch {
         toast.error('Erro ao carregar categorias')
       } finally {
         setCarregando(false)
@@ -157,161 +96,88 @@ function SeletorCategoriasShopee({
     carregar()
   }, [])
 
-  // Quando categoria muda, carrega subcategorias
+  // Abrir automaticamente as macros que jÃ¡ tÃªm folhas selecionadas
   useEffect(() => {
-    if (!categoriaSelecionada) {
-      setSubcategorias([])
-      setSubcategoriasSelecionadas([])
-      setNiveis3([])
-      setNiveis3Selecionados([])
+    if (todasCategorias.length === 0 || categoriasIds.length === 0) return
+    const folhasSelecionadas = todasCategorias.filter((c) => !c.is_macro && categoriasIds.includes(c.id))
+    const macrosComSel = new Set(folhasSelecionadas.map((f) => f.parent_id!).filter(Boolean))
+    if (macrosComSel.size > 0) setMacrosAbertas((prev) => new Set([...prev, ...macrosComSel]))
+  }, [todasCategorias, categoriasIds])
+
+  const grupoPorMacro = agruparPorMacro(todasCategorias)
+
+  function toggleFolha(id: number) {
+    if (categoriasIds.includes(id)) {
+      onChange(categoriasIds.filter((cid) => cid !== id))
+    } else {
+      onChange([...categoriasIds, id])
+    }
+  }
+
+  function toggleMacro(macroId: number) {
+    setMacrosAbertas((prev) => {
+      const next = new Set(prev)
+      if (next.has(macroId)) next.delete(macroId); else next.add(macroId)
+      return next
+    })
+  }
+
+  function selecionarTodasFolhasMacro(macroId: number) {
+    const grupo = grupoPorMacro.get(macroId)
+    if (!grupo) return
+    const ids = grupo.folhas.map((f) => f.id)
+    const novos = ids.filter((id) => !categoriasIds.includes(id))
+    onChange([...categoriasIds, ...novos])
+  }
+
+  function desmarcarTodasFolhasMacro(macroId: number) {
+    const grupo = grupoPorMacro.get(macroId)
+    if (!grupo) return
+    const ids = new Set(grupo.folhas.map((f) => f.id))
+    onChange(categoriasIds.filter((id) => !ids.has(id)))
+  }
+
+  async function identificarComIA() {
+    if (!personaData) return
+    if (!personaData.nome.trim() || !personaData.descricao_perfil.trim()) {
+      toast.error('Preencha o Nome e a DescriÃ§Ã£o do perfil antes de identificar categorias')
       return
     }
-    const catObj = categoriasPrincipais.find((c) => c.categoria === categoriaSelecionada)
-    if (!catObj) return
-    async function carregar() {
-      try {
-        const resp = await listarSubcategorias(catObj!.id)
-        setSubcategorias(resp.dados ?? [])
-        setSubcategoriasSelecionadas([])
-        setNiveis3([])
-        setNiveis3Selecionados([])
-      } catch (e) {
-        toast.error('Erro ao carregar subcategorias')
-      }
+    setIdentificandoIA(true)
+    setResultadoIA(null)
+    try {
+      const resp = await personasServico.identificarCategorias({
+        nome: personaData.nome.trim(),
+        descricao_perfil: personaData.descricao_perfil.trim(),
+        categorias_interesse: personaData.categorias_interesse.split(',').map((c) => c.trim()).filter(Boolean),
+      })
+      const resultado = resp.dados!
+      onChange(resultado.category_ids)
+      setResultadoIA({ macros: resultado.macros, categorias: resultado.categorias, total: resultado.total })
+      // Abrir as macros selecionadas pela IA
+      const macrosSel = todasCategorias.filter((c) => c.is_macro && resultado.macros.includes(c.nome))
+      setMacrosAbertas(new Set(macrosSel.map((m) => m.id)))
+      toast.success(
+        resultado.total > 0
+          ? `IA identificou ${resultado.total} categoria(s) para esta persona`
+          : 'IA nÃ£o encontrou categorias relevantes para esta persona',
+      )
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+        || 'Erro ao identificar categorias com IA'
+      toast.error(msg)
+    } finally {
+      setIdentificandoIA(false)
     }
-    carregar()
-  }, [categoriaSelecionada, categoriasPrincipais])
-
-  // Quando subcategorias selecionadas mudam, carrega níveis 3
-  useEffect(() => {
-    if (subcategoriasSelecionadas.length === 0 || !categoriaSelecionada) {
-      setNiveis3([])
-      setNiveis3Selecionados([])
-      return
-    }
-    let cancelado = false
-    async function carregar() {
-      try {
-        // Carrega níveis 3 de todas as subcategorias selecionadas em paralelo
-        const niveisPromises = subcategoriasSelecionadas.map((sub) => {
-          const subObj = subcategorias.find((s) => s.subcategoria === sub)
-          if (!subObj) return Promise.resolve({ dados: [] as Nivel3Item[], erro: null })
-          return listarNiveis3(subObj.id)
-        })
-        const respostas = await Promise.all(niveisPromises)
-        // Se o efeito foi re-executado (seleção mudou), descarta resultado stale
-        if (cancelado) return
-        const todosNiveis = respostas.flatMap((r) => r.dados ?? [])
-        // Remove duplicatas por ID
-        const niveisUnicos = Array.from(new Map(todosNiveis.map((n) => [n.id, n])).values())
-        setNiveis3(niveisUnicos)
-        setNiveis3Selecionados([])
-      } catch (e) {
-        if (!cancelado) toast.error('Erro ao carregar níveis 3')
-      }
-    }
-    carregar()
-    return () => { cancelado = true }
-  }, [subcategoriasSelecionadas, subcategorias])
-
-  function toggleSubcategoria(sub: string) {
-    setSubcategoriasSelecionadas((prev) =>
-      prev.includes(sub) ? prev.filter((s) => s !== sub) : [...prev, sub]
-    )
   }
 
-  function toggleNivel3(n3: string) {
-    setNiveis3Selecionados((prev) =>
-      prev.includes(n3) ? prev.filter((n) => n !== n3) : [...prev, n3]
-    )
-  }
-
-  function selecionarTodasSubcategorias() {
-    setSubcategoriasSelecionadas(subcategorias.map((s) => s.subcategoria))
-  }
-
-  function desmarcarTodasSubcategorias() {
-    setSubcategoriasSelecionadas([])
-  }
-
-  function selecionarTodosNiveis3() {
-    setNiveis3Selecionados(niveis3.map((n) => n.nivel3))
-  }
-
-  function desmarcarTodosNiveis3() {
-    setNiveis3Selecionados([])
-  }
-
-  function adicionarCategoria() {
-    if (!categoriaSelecionada || subcategoriasSelecionadas.length === 0) {
-      toast.error('Selecione categoria e ao menos uma subcategoria')
-      return
-    }
-
-    const novasIds: number[] = []
-
-    // Para cada subcategoria selecionada
-    for (const sub of subcategoriasSelecionadas) {
-      // Se não há níveis 3 selecionados, adiciona a subcategoria sem nível 3
-      if (niveis3Selecionados.length === 0) {
-        const cat = todasCategorias.find(
-          (c) =>
-            c.categoria === categoriaSelecionada &&
-            c.subcategoria === sub &&
-            (!c.nivel3 || c.nivel3 === '-')
-        )
-        if (cat && !categoriasIds.includes(cat.id) && !novasIds.includes(cat.id)) {
-          novasIds.push(cat.id)
-        }
-      } else {
-        // Adiciona cada combinação subcategoria + nível 3
-        for (const n3 of niveis3Selecionados) {
-          const cat = todasCategorias.find(
-            (c) =>
-              c.categoria === categoriaSelecionada &&
-              c.subcategoria === sub &&
-              c.nivel3 === n3
-          )
-          if (cat && !categoriasIds.includes(cat.id) && !novasIds.includes(cat.id)) {
-            novasIds.push(cat.id)
-          }
-        }
-      }
-    }
-
-    if (novasIds.length === 0) {
-      toast.error('Nenhuma categoria nova para adicionar')
-      return
-    }
-
-    onChange([...categoriasIds, ...novasIds])
-    
-    // Limpar seleções
-    setCategoriaSelecionada('')
-    setSubcategoriasSelecionadas([])
-    setNiveis3Selecionados([])
-  }
-
-  function removerCategoria(id: number) {
-    onChange(categoriasIds.filter((cid) => cid !== id))
-  }
-
-  // Buscar label das categorias selecionadas
-  const categoriasDetalhadas = categoriasIds.map((id) => {
-    const cat = todasCategorias.find((c) => c.id === id)
-    return cat
-      ? {
-          id,
-          label: `${cat.categoria} > ${cat.subcategoria}${cat.nivel3 && cat.nivel3 !== '-' ? ` > ${cat.nivel3}` : ''}`,
-        }
-      : { id, label: `ID ${id}` }
-  })
+  const totalSelecionadas = categoriasIds.length
 
   return (
     <div>
-      {/* ── Botão Identificar com IA ── */}
+      {/* â”€â”€ BotÃ£o Identificar com IA â”€â”€ */}
       {personaData && (
-        <div className="mb-4">
+        <div className="mb-3">
           <button
             type="button"
             onClick={identificarComIA}
@@ -319,45 +185,24 @@ function SeletorCategoriasShopee({
             className="btn-primario w-full justify-center"
           >
             {identificandoIA ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Analisando perfil em 3 etapas...
-              </>
+              <><Loader2 className="w-4 h-4 animate-spin" />Analisando perfil (2 etapas)...</>
             ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                Identificar Categorias com IA
-              </>
+              <><Sparkles className="w-4 h-4" />Identificar Categorias com IA</>
             )}
           </button>
-          {identificandoIA && (
-            <p className="text-xs text-gray-500 mt-1 text-center">
-              A IA faz 3 chamadas progressivas: Nível 1 → Subcategorias → Nível 3. Aguarde alguns segundos.
-            </p>
-          )}
           {resultadoIA && resultadoIA.total > 0 && (
             <div className="mt-2 p-3 bg-green-50 border border-green-200 rounded-lg text-xs space-y-1">
-              <p className="font-semibold text-green-800">
-                ✓ {resultadoIA.total} IDs de categorias identificados
-              </p>
-              {resultadoIA.categorias_l1.length > 0 && (
+              <p className="font-semibold text-green-800">âœ“ {resultadoIA.total} categorias identificadas</p>
+              {resultadoIA.macros.length > 0 && (
+                <p className="text-green-700">
+                  <span className="font-medium">Macros:</span> {resultadoIA.macros.join(', ')}
+                </p>
+              )}
+              {resultadoIA.categorias.length > 0 && (
                 <p className="text-green-700">
                   <span className="font-medium">Categorias:</span>{' '}
-                  {resultadoIA.categorias_l1.join(', ')}
-                </p>
-              )}
-              {resultadoIA.subcategorias_l2.length > 0 && (
-                <p className="text-green-700">
-                  <span className="font-medium">Subcategorias:</span>{' '}
-                  {resultadoIA.subcategorias_l2.slice(0, 8).join(', ')}
-                  {resultadoIA.subcategorias_l2.length > 8 && ` +${resultadoIA.subcategorias_l2.length - 8} mais`}
-                </p>
-              )}
-              {resultadoIA.niveis3_l3.length > 0 && (
-                <p className="text-green-700">
-                  <span className="font-medium">Nível 3:</span>{' '}
-                  {resultadoIA.niveis3_l3.slice(0, 6).join(', ')}
-                  {resultadoIA.niveis3_l3.length > 6 && ` +${resultadoIA.niveis3_l3.length - 6} mais`}
+                  {resultadoIA.categorias.slice(0, 10).join(', ')}
+                  {resultadoIA.categorias.length > 10 && ` +${resultadoIA.categorias.length - 10} mais`}
                 </p>
               )}
             </div>
@@ -365,152 +210,101 @@ function SeletorCategoriasShopee({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3">
-        {/* Categoria principal */}
-        <div>
-          <label className="block text-xs font-medium text-gray-700 mb-1">Categoria</label>
-          <select
-            value={categoriaSelecionada}
-            onChange={(e) => setCategoriaSelecionada(e.target.value)}
-            className="input text-xs w-full"
-            disabled={carregando}
-          >
-            <option value="">Selecione uma categoria</option>
-            {categoriasPrincipais.map((cat) => (
-              <option key={cat.id} value={cat.categoria}>
-                {cat.categoria}
-              </option>
-            ))}
-          </select>
+      {/* â”€â”€ Seletor em Ã¡rvore â”€â”€ */}
+      {carregando ? (
+        <div className="flex items-center gap-2 text-xs text-gray-500 py-2">
+          <Loader2 className="w-3 h-3 animate-spin" /> Carregando categorias...
         </div>
-
-        {/* Subcategorias com checkboxes */}
-        {categoriaSelecionada && subcategorias.length > 0 && (
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-medium text-gray-700">
-                Subcategorias ({subcategoriasSelecionadas.length} selecionada{subcategoriasSelecionadas.length !== 1 ? 's' : ''})
-              </label>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={selecionarTodasSubcategorias}
-                  className="text-xs text-brand-600 hover:text-brand-700 underline"
-                >
-                  Selecionar todas
-                </button>
-                {subcategoriasSelecionadas.length > 0 && (
-                  <>
-                    <span className="text-xs text-gray-400">|</span>
-                    <button
-                      type="button"
-                      onClick={desmarcarTodasSubcategorias}
-                      className="text-xs text-gray-600 hover:text-gray-700 underline"
-                    >
-                      Desmarcar todas
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="border border-gray-200 rounded-md p-2 max-h-40 overflow-y-auto bg-white">
-              {subcategorias.map((sub) => (
-                <label key={sub.id} className="flex items-center gap-2 py-1 hover:bg-gray-50 cursor-pointer px-1 rounded">
-                  <input
-                    type="checkbox"
-                    checked={subcategoriasSelecionadas.includes(sub.subcategoria)}
-                    onChange={() => toggleSubcategoria(sub.subcategoria)}
-                    className="w-4 h-4 text-brand-600 border-gray-300 rounded focus:ring-brand-500"
-                  />
-                  <span className="text-xs text-gray-700">{sub.subcategoria}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Níveis 3 com checkboxes */}
-        {subcategoriasSelecionadas.length > 0 && niveis3.length > 0 && (
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-xs font-medium text-gray-700">
-                Nível 3 - Opcional ({niveis3Selecionados.length} selecionado{niveis3Selecionados.length !== 1 ? 's' : ''})
-              </label>
-              <div className="flex gap-1">
-                <button
-                  type="button"
-                  onClick={selecionarTodosNiveis3}
-                  className="text-xs text-brand-600 hover:text-brand-700 underline"
-                >
-                  Selecionar todos
-                </button>
-                {niveis3Selecionados.length > 0 && (
-                  <>
-                    <span className="text-xs text-gray-400">|</span>
-                    <button
-                      type="button"
-                      onClick={desmarcarTodosNiveis3}
-                      className="text-xs text-gray-600 hover:text-gray-700 underline"
-                    >
-                      Desmarcar todos
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="border border-gray-200 rounded-md p-2 max-h-40 overflow-y-auto bg-white">
-              {niveis3.map((n3) => (
-                <label key={n3.id} className="flex items-center gap-2 py-1 hover:bg-gray-50 cursor-pointer px-1 rounded">
-                  <input
-                    type="checkbox"
-                    checked={niveis3Selecionados.includes(n3.nivel3)}
-                    onChange={() => toggleNivel3(n3.nivel3)}
-                    className="w-4 h-4 text-brand-600 border-gray-300 rounded focus:ring-brand-500"
-                  />
-                  <span className="text-xs text-gray-700">{n3.nivel3}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Botão adicionar */}
-        {subcategoriasSelecionadas.length > 0 && (
-          <button
-            type="button"
-            onClick={adicionarCategoria}
-            className="btn btn-secondary text-xs"
-          >
-            <Plus className="w-4 h-4" />
-            Adicionar {subcategoriasSelecionadas.length} subcategoria{subcategoriasSelecionadas.length !== 1 ? 's' : ''}
-            {niveis3Selecionados.length > 0 && ` com ${niveis3Selecionados.length} nível${niveis3Selecionados.length !== 1 ? 'is' : ''} 3`}
-          </button>
-        )}
-      </div>
-
-      {/* Lista de categorias selecionadas */}
-      {categoriasDetalhadas.length > 0 && (
-        <div className="flex flex-wrap gap-1 mt-3">
-          {categoriasDetalhadas.map((cat) => (
-            <span
-              key={cat.id}
-              className="inline-flex items-center gap-1 px-2 py-0.5 bg-brand-50 text-brand-700 text-xs rounded-md border border-brand-200"
-            >
-              {cat.label}
+      ) : (
+        <div className="border border-gray-200 rounded-lg overflow-hidden">
+          {/* CabeÃ§alho */}
+          <div className="bg-gray-50 px-3 py-2 flex items-center justify-between border-b border-gray-200">
+            <span className="text-xs font-medium text-gray-600">
+              {totalSelecionadas > 0
+                ? `${totalSelecionadas} categoria${totalSelecionadas !== 1 ? 's' : ''} selecionada${totalSelecionadas !== 1 ? 's' : ''}`
+                : 'Nenhuma categoria selecionada'}
+            </span>
+            {totalSelecionadas > 0 && (
               <button
                 type="button"
-                onClick={() => removerCategoria(cat.id)}
-                className="hover:text-brand-900"
+                onClick={() => onChange([])}
+                className="text-xs text-gray-500 hover:text-red-600 underline"
               >
-                <X className="w-3 h-3" />
+                Limpar tudo
               </button>
-            </span>
-          ))}
+            )}
+          </div>
+
+          {/* Lista de macros */}
+          <div className="max-h-80 overflow-y-auto">
+            {Array.from(grupoPorMacro.values()).map(({ macro, folhas }) => {
+              const selecionadasNaMacro = folhas.filter((f) => categoriasIds.includes(f.id)).length
+              const aberta = macrosAbertas.has(macro.id)
+              return (
+                <div key={macro.id} className="border-b border-gray-100 last:border-0">
+                  {/* Linha da macro */}
+                  <div
+                    className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-gray-50 select-none"
+                    onClick={() => toggleMacro(macro.id)}
+                  >
+                    <ChevronRight
+                      className={`w-3.5 h-3.5 text-gray-400 transition-transform ${aberta ? 'rotate-90' : ''}`}
+                    />
+                    <span className="text-xs font-semibold text-gray-700 flex-1">{macro.nome}</span>
+                    {selecionadasNaMacro > 0 && (
+                      <span className="text-[10px] bg-brand-100 text-brand-700 px-1.5 py-0.5 rounded-full font-medium">
+                        {selecionadasNaMacro}/{folhas.length}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Folhas expandidas */}
+                  {aberta && (
+                    <div className="px-3 pb-2 space-y-0.5">
+                      <div className="flex gap-2 mb-1.5">
+                        <button
+                          type="button"
+                          onClick={() => selecionarTodasFolhasMacro(macro.id)}
+                          className="text-[10px] text-brand-600 hover:text-brand-800 underline"
+                        >
+                          Todas
+                        </button>
+                        {selecionadasNaMacro > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => desmarcarTodasFolhasMacro(macro.id)}
+                            className="text-[10px] text-gray-500 hover:text-gray-700 underline"
+                          >
+                            Nenhuma
+                          </button>
+                        )}
+                      </div>
+                      {folhas.map((folha) => (
+                        <label
+                          key={folha.id}
+                          className="flex items-center gap-2 py-0.5 cursor-pointer hover:text-brand-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={categoriasIds.includes(folha.id)}
+                            onChange={() => toggleFolha(folha.id)}
+                            className="w-3.5 h-3.5 text-brand-600 border-gray-300 rounded focus:ring-brand-500"
+                          />
+                          <span className="text-xs text-gray-700">{folha.nome}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </div>
   )
 }
+
 
 export default function PaginaPersonas() {
   const navigate = useNavigate()
@@ -559,11 +353,10 @@ export default function PaginaPersonas() {
       nome: persona.nome,
       descricao_perfil: persona.descricao_perfil,
       categorias_interesse: persona.categorias_interesse.join(', '),
-      tom_de_voz: persona.tom_de_voz,
+      estilo_linguagem: persona.estilo_linguagem ?? { ...ESTILO_PADRAO },
       pontuacao_minima: persona.pontuacao_minima,
       min_comissao: Number(persona.min_comissao ?? 5),
       fetch_category_ids: persona.fetch_profile?.category_ids ?? [],
-      fetch_keywords: (persona.fetch_profile?.keywords ?? []).join(', '),
       fetch_min_commission:
         persona.fetch_profile?.min_commission != null
           ? String(persona.fetch_profile.min_commission)
@@ -573,8 +366,8 @@ export default function PaginaPersonas() {
   }
 
   async function salvar() {
-    if (!form.nome.trim() || !form.descricao_perfil.trim() || !form.tom_de_voz.trim()) {
-      toast.error('Preencha todos os campos obrigatórios')
+    if (!form.nome.trim() || !form.descricao_perfil.trim()) {
+      toast.error('Preencha todos os campos obrigatÃ³rios')
       return
     }
 
@@ -588,15 +381,9 @@ export default function PaginaPersonas() {
       return
     }
 
-    const keywords = form.fetch_keywords
-      .split(',')
-      .map((v) => v.trim())
-      .filter(Boolean)
-
     const fetchMinCommission = form.fetch_min_commission.trim()
     const fetchProfile = {
       category_ids: form.fetch_category_ids,
-      keywords,
       ...(fetchMinCommission
         ? { min_commission: Number(fetchMinCommission) }
         : {}),
@@ -608,7 +395,7 @@ export default function PaginaPersonas() {
         nome: form.nome.trim(),
         descricao_perfil: form.descricao_perfil.trim(),
         categorias_interesse: categorias,
-        tom_de_voz: form.tom_de_voz.trim(),
+        estilo_linguagem: form.estilo_linguagem,
         pontuacao_minima: form.pontuacao_minima,
         min_comissao: form.min_comissao,
         fetch_profile: fetchProfile,
@@ -675,19 +462,23 @@ export default function PaginaPersonas() {
   }
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Personas</h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Cada persona representa um perfil de audiência com interesses específicos
-          </p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <Bot className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Personas</h1>
+            <p className="text-sm text-gray-500">
+              Cada persona representa um perfil de audiência com interesses específicos
+            </p>
+          </div>
         </div>
         <button onClick={abrirCriar} className="btn-primario">
           <Plus className="w-4 h-4" />
           Nova Persona
         </button>
       </div>
+      <div className="p-8">
 
       {personas.length === 0 ? (
         <div className="card">
@@ -767,7 +558,7 @@ export default function PaginaPersonas() {
                 </div>
 
                 <div className="text-[11px] text-gray-500 mb-3 space-y-1">
-                  <p>Comissão mín.: <span className="font-medium text-gray-700">{Number(persona.min_comissao).toFixed(1)}%</span></p>
+                  <p>ComissÃ£o mÃ­n.: <span className="font-medium text-gray-700">{Number(persona.min_comissao).toFixed(1)}%</span></p>
                   {persona.fetch_profile?.min_commission != null && (
                     <p>Override fetch: <span className="font-medium text-gray-700">{Number(persona.fetch_profile.min_commission).toFixed(1)}%</span></p>
                   )}
@@ -807,7 +598,7 @@ export default function PaginaPersonas() {
                 disabled={pagina === totalPaginas}
                 className="btn-secundario text-xs disabled:opacity-50"
               >
-                Próxima
+                PrÃ³xima
               </button>
             </div>
           )}
@@ -831,7 +622,7 @@ export default function PaginaPersonas() {
             </div>
             <div className="p-6 space-y-5">
               <div>
-                <LabelComDica label="Nome" obrigatorio dica="Identifique esta persona. Ex: &quot;Tech Lovers&quot;, &quot;Mamães Econômicas&quot;." />
+                <LabelComDica label="Nome" obrigatorio dica="Identifique esta persona. Ex: &quot;Tech Lovers&quot;, &quot;MamÃ£es EconÃ´micas&quot;." />
                 <input
                   type="text"
                   value={form.nome}
@@ -842,30 +633,30 @@ export default function PaginaPersonas() {
                 />
               </div>
               <div>
-                <LabelComDica label="Descrição do perfil" obrigatorio dica="Descreva quem é essa persona: faixa etária, hábitos de compra, interesses, nível de renda, etc. Quanto mais detalhada, melhores as mensagens geradas pela IA." />
+                <LabelComDica label="DescriÃ§Ã£o do perfil" obrigatorio dica="Descreva quem Ã© essa persona: faixa etÃ¡ria, hÃ¡bitos de compra, interesses, nÃ­vel de renda, etc. Quanto mais detalhada, melhores as mensagens geradas pela IA." />
                 <textarea
                   value={form.descricao_perfil}
                   onChange={(e) => setForm({ ...form, descricao_perfil: e.target.value })}
                   className="input min-h-[100px] resize-y"
-                  placeholder="Descreva com detalhes quem é esta persona, seus interesses e comportamento de compra..."
+                  placeholder="Descreva com detalhes quem Ã© esta persona, seus interesses e comportamento de compra..."
                   maxLength={2000}
                 />
-                <p className="text-[10px] text-gray-400 mt-0.5">Mín. 20 caracteres</p>
+                <p className="text-[10px] text-gray-400 mt-0.5">MÃ­n. 20 caracteres</p>
               </div>
               <div>
-                <LabelComDica label="Categorias de interesse" obrigatorio dica="Liste os nichos de produtos que interessam a esta persona, separados por vírgula. A IA usará isso para filtrar as ofertas mais relevantes." />
+                <LabelComDica label="Categorias de interesse" obrigatorio dica="Liste os nichos de produtos que interessam a esta persona, separados por vÃ­rgula. A IA usarÃ¡ isso para filtrar as ofertas mais relevantes." />
                 <input
                   type="text"
                   value={form.categorias_interesse}
                   onChange={(e) => setForm({ ...form, categorias_interesse: e.target.value })}
                   className="input"
-                  placeholder="Tecnologia, Games, Eletrônicos (separadas por vírgula)"
+                  placeholder="Tecnologia, Games, EletrÃ´nicos (separadas por vÃ­rgula)"
                 />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <LabelComDica label="Comissão mínima (%)" obrigatorio dica="Comissão mínima da persona para o pré-filtro antes da IA." />
+                  <LabelComDica label="ComissÃ£o mÃ­nima (%)" obrigatorio dica="ComissÃ£o mÃ­nima da persona para o prÃ©-filtro antes da IA." />
                   <input
                     type="number"
                     min={0}
@@ -877,7 +668,7 @@ export default function PaginaPersonas() {
                   />
                 </div>
                 <div>
-                  <LabelComDica label="Fetch min comissão (override)" dica="Se informado, a comissão efetiva será max(persona.min_comissao, fetch_profile.min_commission)." />
+                  <LabelComDica label="Fetch min comissÃ£o (override)" dica="Se informado, a comissÃ£o efetiva serÃ¡ max(persona.min_comissao, fetch_profile.min_commission)." />
                   <input
                     type="number"
                     min={0}
@@ -892,44 +683,68 @@ export default function PaginaPersonas() {
               </div>
 
               <div>
-                <LabelComDica label="Categorias Shopee" dica="Selecione as categorias Shopee que deseja buscar produtos (matching por categoria externa). Use o botão 'Identificar com IA' para deixar a IA escolher automaticamente." />
-                <SeletorCategoriasShopee
+                <LabelComDica label="Categorias" dica="Selecione as categorias canônicas relevantes para esta persona. Use o botão 'Identificar com IA' para deixar a IA escolher automaticamente." />
+                <SeletorCategorias
                   categoriasIds={form.fetch_category_ids}
                   onChange={(ids) => setForm({ ...form, fetch_category_ids: ids })}
                   personaData={{
                     nome: form.nome,
                     descricao_perfil: form.descricao_perfil,
                     categorias_interesse: form.categorias_interesse,
-                    tom_de_voz: form.tom_de_voz,
                   }}
                 />
               </div>
 
-              <div>
-                <LabelComDica label="Fetch keywords" dica="Palavras obrigatórias no nome do produto no pré-filtro (separadas por vírgula)." />
-                <input
-                  type="text"
-                  value={form.fetch_keywords}
-                  onChange={(e) => setForm({ ...form, fetch_keywords: e.target.value })}
-                  className="input"
-                  placeholder="gamer, rgb, sem fio"
-                />
-              </div>
-              <div>
-                <LabelComDica label="Tom de voz" obrigatorio dica="Defina o estilo de comunicação: formal, descontraído, urgente, humorístico, etc. A IA seguirá esse tom ao criar as mensagens para os grupos." />
-                <textarea
-                  value={form.tom_de_voz}
-                  onChange={(e) => setForm({ ...form, tom_de_voz: e.target.value })}
-                  className="input min-h-[70px] resize-y"
-                  placeholder="Descreva como a IA deve escrever as mensagens para esta persona..."
-                  maxLength={500}
-                />
-                <p className="text-[10px] text-gray-400 mt-0.5">Mín. 10 caracteres</p>
+              {/* â”€â”€ Estilo de linguagem â”€â”€ */}
+              <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-4 space-y-4">
+                <div>
+                  <p className="text-sm font-medium text-gray-700 mb-0.5">Estilo de linguagem</p>
+                  <p className="text-[11px] text-gray-500">Ajuste os seletores para definir como a IA deve escrever as mensagens para esta persona.</p>
+                </div>
+                {(
+                  [
+                    { campo: 'tom'       as const, label: 'Tom',       esq: 'Casual',      dir: 'Formal'      },
+                    { campo: 'linguagem' as const, label: 'Linguagem', esq: 'Simples',     dir: 'TÃ©cnica'     },
+                    { campo: 'abordagem' as const, label: 'Abordagem', esq: 'Informativa', dir: 'Persuasiva'  },
+                    { campo: 'energia'   as const, label: 'Energia',   esq: 'Tranquila',   dir: 'Empolgante'  },
+                    { campo: 'emoji'     as const, label: 'Emojis',    esq: 'Sem emojis',  dir: 'Muitos'      },
+                  ] as const
+                ).map(({ campo, label, esq, dir }) => (
+                  <div key={campo}>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-medium text-gray-600">{label}</span>
+                      <span className="text-xs tabular-nums text-brand-700 font-semibold w-5 text-right">
+                        {form.estilo_linguagem[campo]}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={10}
+                      step={1}
+                      value={form.estilo_linguagem[campo]}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          estilo_linguagem: {
+                            ...form.estilo_linguagem,
+                            [campo]: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full h-1.5 rounded-lg appearance-none cursor-pointer accent-brand-600"
+                    />
+                    <div className="flex justify-between text-[10px] text-gray-400 mt-0.5">
+                      <span>{esq}</span>
+                      <span>{dir}</span>
+                    </div>
+                  </div>
+                ))}
               </div>
 
-              {/* Pontuação mínima — destaque visual */}
+              {/* PontuaÃ§Ã£o mÃ­nima â€” destaque visual */}
               <div className="rounded-lg border border-brand-200 bg-brand-50/40 p-4">
-                <LabelComDica label="Pontuação mínima" dica="Nota de corte (0–10) usada pela IA para filtrar ofertas. Somente ofertas com score acima deste valor serão enviadas para os grupos desta persona." />
+                <LabelComDica label="PontuaÃ§Ã£o mÃ­nima" dica="Nota de corte (0â€“10) usada pela IA para filtrar ofertas. Somente ofertas com score acima deste valor serÃ£o enviadas para os grupos desta persona." />
                 <div className="flex items-center gap-4 mt-2">
                   <input
                     type="range"
@@ -945,8 +760,8 @@ export default function PaginaPersonas() {
                   </span>
                 </div>
                 <div className="flex justify-between text-[10px] text-gray-500 mt-1">
-                  <span>0 — qualquer oferta</span>
-                  <span>10 — só excelentes</span>
+                  <span>0 â€” qualquer oferta</span>
+                  <span>10 â€” sÃ³ excelentes</span>
                 </div>
               </div>
             </div>
@@ -956,12 +771,13 @@ export default function PaginaPersonas() {
               </button>
               <button onClick={salvar} disabled={salvando} className="btn-primario text-sm disabled:opacity-50">
                 {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                {editando ? 'Salvar alterações' : 'Criar persona'}
+                {editando ? 'Salvar alteraÃ§Ãµes' : 'Criar persona'}
               </button>
             </div>
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

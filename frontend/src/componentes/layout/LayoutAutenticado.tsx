@@ -1,4 +1,5 @@
-import { Outlet, NavLink, useNavigate } from 'react-router-dom'
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { useState } from 'react'
 import {
   LayoutDashboard,
   Users,
@@ -17,6 +18,9 @@ import {
   QrCode,
   Cog,
   ListChecks,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
 } from 'lucide-react'
 import { useAuthStore } from '../../contextos/authStore'
 import clsx from 'clsx'
@@ -75,149 +79,233 @@ const navegacaoAdmin = [
   { href: '/admin/config', label: 'Configurações', icone: Settings },
 ]
 
+function NavItem({
+  href,
+  label,
+  icone: Icone,
+  disabled,
+  collapsed,
+}: NavItemEntry & { collapsed: boolean }) {
+  if (disabled) {
+    return (
+      <span className="flex items-center gap-3 px-3 py-2.5 text-base font-semibold rounded-lg text-white/30 cursor-not-allowed select-none">
+        <Icone className="w-5 h-5 shrink-0" />
+        {!collapsed && <span className="truncate">{label}</span>}
+      </span>
+    )
+  }
+  return (
+    <NavLink
+      to={href}
+      title={collapsed ? label : undefined}
+      className={({ isActive }) =>
+        clsx(
+          'flex items-center gap-3 px-3 py-2.5 text-base font-semibold rounded-lg transition-colors',
+          isActive
+            ? 'bg-white/15 text-white'
+            : 'text-white/70 hover:bg-white/10 hover:text-white',
+        )
+      }
+    >
+      <Icone className="w-5 h-5 shrink-0" />
+      {!collapsed && <span className="truncate">{label}</span>}
+    </NavLink>
+  )
+}
+
+function NavGroup({
+  label,
+  icone: GrupoIcone,
+  items,
+  collapsed,
+}: NavGroupEntry & { collapsed: boolean }) {
+  const location = useLocation()
+  const hasActive = items.some((item) => location.pathname.startsWith(item.href))
+  const [open, setOpen] = useState(hasActive)
+
+  if (collapsed) {
+    return (
+      <div className="pt-2">
+        <div className="w-px h-px" />
+        {items.map(({ href, label: subLabel, icone: Icone }) => (
+          <NavLink
+            key={href}
+            to={href}
+            title={subLabel}
+            className={({ isActive }) =>
+              clsx(
+                'flex items-center justify-center px-3 py-2.5 rounded-lg transition-colors',
+                isActive
+                  ? 'bg-white/15 text-white'
+                  : 'text-white/70 hover:bg-white/10 hover:text-white',
+              )
+            }
+          >
+            <Icone className="w-5 h-5" />
+          </NavLink>
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="pt-2">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="w-full flex items-center gap-3 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-white/40 hover:text-white/70 transition-colors rounded-lg"
+      >
+        <GrupoIcone className="w-4 h-4 shrink-0" />
+        <span className="flex-1 text-left">{label}</span>
+        <ChevronDown className={clsx('w-3.5 h-3.5 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="mt-0.5 space-y-0.5">
+          {items.map(({ href, label: subLabel, icone: Icone }) => (
+            <NavLink
+              key={href}
+              to={href}
+              className={({ isActive }) =>
+                clsx(
+                  'flex items-center gap-3 pl-8 pr-3 py-2 text-base font-semibold rounded-lg transition-colors',
+                  isActive
+                    ? 'bg-white/15 text-white'
+                    : 'text-white/70 hover:bg-white/10 hover:text-white',
+                )
+              }
+            >
+              <Icone className="w-4 h-4 shrink-0" />
+              <span className="truncate">{subLabel}</span>
+            </NavLink>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function LayoutAutenticado() {
   const { usuario, logout } = useAuthStore()
   const navigate = useNavigate()
+  const [collapsed, setCollapsed] = useState(false)
 
   function handleLogout() {
     logout()
     navigate('/login')
   }
 
+  const iniciais = usuario?.nome
+    ? usuario.nome.split(' ').slice(0, 2).map((p) => p[0]).join('').toUpperCase()
+    : '?'
+
   return (
-    <div className="flex h-screen bg-gray-50">
+    <div className="flex h-screen bg-gray-100 overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-64 flex flex-col bg-white border-r border-gray-200 shrink-0">
-        {/* Logo */}
-        <div className="flex items-center gap-2 px-6 py-5 border-b border-gray-200">
-          <Bot className="w-7 h-7 text-brand-600" />
-          <span className="text-lg font-semibold text-gray-900">AfiliadoIA</span>
+      <aside
+        className={clsx(
+          'flex flex-col shrink-0 transition-all duration-300 ease-in-out',
+          'bg-gradient-to-b from-brand-700 to-brand-900',
+          collapsed ? 'w-16' : 'w-60',
+        )}
+      >
+        {/* Logo + toggle */}
+        <div className="flex items-center h-14 px-3 border-b border-white/10 shrink-0">
+          {!collapsed && (
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <Bot className="w-6 h-6 text-white shrink-0" />
+              <span className="text-white font-bold text-base tracking-tight truncate">AfiliadoIA</span>
+            </div>
+          )}
+          <button
+            onClick={() => setCollapsed((v) => !v)}
+            className={clsx(
+              'p-1.5 rounded-lg text-white/60 hover:text-white hover:bg-white/10 transition-colors shrink-0',
+              collapsed && 'mx-auto',
+            )}
+            title={collapsed ? 'Expandir menu' : 'Recolher menu'}
+          >
+            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+          </button>
         </div>
 
-        {/* Links */}
-        <nav className="flex-1 py-4 px-3 space-y-0.5 overflow-y-auto">
+        {/* Navegação */}
+        <nav className="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
           {navegacao.map((entry, idx) => {
             if (isGroup(entry)) {
-              const { label, icone: GrupoIcone, items } = entry
-              return (
-                <div key={idx} className="pt-3">
-                  <div className="pb-1 px-3">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
-                      <GrupoIcone className="w-3 h-3" />
-                      {label}
-                    </p>
-                  </div>
-                  {items.map(({ href, label: subLabel, icone: Icone }) => (
-                    <NavLink
-                      key={href}
-                      to={href}
-                      className={({ isActive }) =>
-                        clsx(
-                          'flex items-center gap-3 pl-6 pr-3 py-2 text-sm rounded-lg transition-colors',
-                          isActive
-                            ? 'bg-brand-50 text-brand-700 font-medium'
-                            : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
-                        )
-                      }
-                    >
-                      <Icone className="w-4 h-4" />
-                      {subLabel}
-                    </NavLink>
-                  ))}
-                </div>
-              )
+              return <NavGroup key={idx} {...entry} collapsed={collapsed} />
             }
-
-            const { href, label, icone: Icone, disabled } = entry
-
-            if (disabled) {
-              return (
-                <span
-                  key={href}
-                  className="flex items-center gap-3 px-3 py-2 text-sm rounded-lg text-gray-300 cursor-not-allowed select-none"
-                >
-                  <Icone className="w-5 h-5" />
-                  {label}
-                  <span className="ml-auto text-[9px] bg-gray-100 text-gray-400 px-1.5 py-0.5 rounded font-medium">
-                    em breve
-                  </span>
-                </span>
-              )
-            }
-
-            return (
-              <NavLink
-                key={href}
-                to={href}
-                className={({ isActive }) =>
-                  clsx(
-                    'flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-colors',
-                    isActive
-                      ? 'bg-brand-50 text-brand-700 font-medium'
-                      : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
-                  )
-                }
-              >
-                <Icone className="w-5 h-5" />
-                {label}
-              </NavLink>
-            )
+            return <NavItem key={entry.href} {...entry} collapsed={collapsed} />
           })}
 
-          {/* Seção Admin */}
           {usuario?.perfil_admin && (
-            <>
-              <div className="pt-4 pb-1 px-3">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400 flex items-center gap-1.5">
-                  <Shield className="w-3 h-3" /> Administração
-                </p>
-              </div>
+            <div className="pt-3">
+              {!collapsed && (
+                <div className="px-3 pb-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-white/40 flex items-center gap-1.5">
+                    <Shield className="w-3 h-3" /> Admin
+                  </p>
+                </div>
+              )}
               {navegacaoAdmin.map(({ href, label, icone: Icone }) => (
                 <NavLink
                   key={href}
                   to={href}
+                  title={collapsed ? label : undefined}
                   className={({ isActive }) =>
                     clsx(
-                      'flex items-center gap-3 px-3 py-2 text-sm rounded-lg transition-colors',
+                      'flex items-center gap-3 px-3 py-2.5 text-base font-semibold rounded-lg transition-colors',
+                      collapsed && 'justify-center',
                       isActive
-                        ? 'bg-amber-50 text-amber-700 font-medium'
-                        : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
+                        ? 'bg-white/15 text-white'
+                        : 'text-white/70 hover:bg-white/10 hover:text-white',
                     )
                   }
                 >
-                  <Icone className="w-5 h-5" />
-                  {label}
+                  <Icone className="w-5 h-5 shrink-0" />
+                  {!collapsed && <span className="truncate">{label}</span>}
                 </NavLink>
               ))}
-            </>
+            </div>
           )}
         </nav>
 
-        {/* Rodapé — usuário */}
-        <div className="px-4 py-4 border-t border-gray-200">
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-8 h-8 rounded-full bg-brand-100 flex items-center justify-center text-brand-700 font-semibold text-sm">
-              {usuario?.nome.charAt(0).toUpperCase() ?? '?'}
+        {/* Usuário + logout */}
+        <div className="px-2 py-3 border-t border-white/10 shrink-0">
+          {collapsed ? (
+            <button
+              onClick={handleLogout}
+              title="Sair"
+              className="flex items-center justify-center w-full p-2 text-white/60 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
+            >
+              <LogOut className="w-5 h-5" />
+            </button>
+          ) : (
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center text-white font-semibold text-xs shrink-0">
+                {iniciais}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-white truncate">{usuario?.nome}</p>
+                <p className="text-xs text-white/50 truncate">{usuario?.plano?.nome ?? 'Free'}</p>
+              </div>
+              <button
+                onClick={handleLogout}
+                title="Sair"
+                className="p-1.5 text-white/50 hover:text-white hover:bg-white/10 rounded-lg transition-colors shrink-0"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium text-gray-900 truncate">{usuario?.nome}</p>
-              <p className="text-xs text-gray-500 truncate">{usuario?.plano?.nome ?? 'Free'}</p>
-            </div>
-          </div>
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-2 w-full px-3 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            Sair
-          </button>
+          )}
         </div>
       </aside>
 
-      {/* Conteúdo principal */}
-      <main className="flex-1 overflow-y-auto">
-        <Outlet />
-      </main>
+      {/* Área principal */}
+      <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
+        {/* Conteúdo */}
+        <main className="flex-1 overflow-y-auto">
+          <Outlet />
+        </main>
+      </div>
     </div>
   )
 }

@@ -56,10 +56,10 @@ class Persona(Base, ModeloBase, MixinIsolamentoUsuario):
         comment="Categorias de produto de interesse — usado no pré-filtro",
     )
 
-    tom_de_voz: Mapped[str] = mapped_column(
-        Text,
-        nullable=False,
-        comment="Instrução de tom para o Gemini (ex: 'informal, animado, use gírias')",
+    estilo_linguagem: Mapped[dict | None] = mapped_column(
+        MutableDict.as_mutable(JSONB),
+        nullable=True,
+        comment="Seletores de estilo de linguagem: tom, linguagem, abordagem, energia, emoji (0–10 cada)",
     )
 
     pontuacao_minima: Mapped[float] = mapped_column(
@@ -80,6 +80,14 @@ class Persona(Base, ModeloBase, MixinIsolamentoUsuario):
         MutableDict.as_mutable(JSONB),
         nullable=True,
         comment="Perfil opcional de busca: category_ids, keywords e min_commission override",
+    )
+
+    pre_filter_threshold: Mapped[float] = mapped_column(
+        Numeric(5, 4),
+        nullable=False,
+        default=0.45,
+        server_default="0.45",
+        comment="Threshold adaptativo do pré-filtro (default 0.45, ajustado automaticamente após análise de IA)",
     )
 
     ativa: Mapped[bool] = mapped_column(

@@ -130,7 +130,31 @@ class ClassificadorGemini:
                 return obj.get(key, default)
             return getattr(obj, key, default)
 
-        categorias = ", ".join(_p(persona, "categories", _p(persona, "categorias_interesse", [])) or []) or "Geral"
+        def _estilo_para_texto(persona) -> str:
+            """Converte estilo_linguagem (dict ou obj) em frase descritiva para o prompt."""
+            el = _p(persona, "estilo_linguagem", None)
+            if not el:
+                # fallback para campo legado (migração gradual)
+                return _p(persona, "tom_de_voz", "informal")
+            if isinstance(el, dict):
+                tom      = el.get("tom", 5)
+                linguagem = el.get("linguagem", 5)
+                abordagem = el.get("abordagem", 5)
+                energia  = el.get("energia", 5)
+                emoji    = el.get("emoji", 5)
+            else:
+                tom      = getattr(el, "tom", 5)
+                linguagem = getattr(el, "linguagem", 5)
+                abordagem = getattr(el, "abordagem", 5)
+                energia  = getattr(el, "energia", 5)
+                emoji    = getattr(el, "emoji", 5)
+            partes = []
+            partes.append("casual" if tom < 4 else ("formal" if tom > 6 else "moderado"))
+            partes.append("linguagem simples" if linguagem < 4 else ("linguagem técnica" if linguagem > 6 else "linguagem acessível"))
+            partes.append("abordagem informativa" if abordagem < 4 else ("abordagem persuasiva" if abordagem > 6 else "abordagem equilibrada"))
+            partes.append("energia tranquila" if energia < 4 else ("energia empolgante" if energia > 6 else "energia moderada"))
+            partes.append("sem emojis" if emoji < 3 else ("uso intenso de emojis" if emoji > 7 else "emojis moderados"))
+            return ", ".join(partes)
         descricao = str(_p(oferta, "description", _p(oferta, "descricao", "")) or "")[:500]
 
         preco_desconto = float(_p(oferta, "discounted_price", _p(oferta, "preco_atual", _p(oferta, "preco_com_desconto", 0))) or 0)
@@ -146,6 +170,12 @@ class ClassificadorGemini:
         else:
             price_label = f"R$ {preco_desconto:.2f}"
 
+        cats_interesse = _p(persona, "categorias_interesse", None) or []
+        if isinstance(cats_interesse, (list, tuple)):
+            categorias = ", ".join(str(c) for c in cats_interesse) or "Não informado"
+        else:
+            categorias = str(cats_interesse) or "Não informado"
+
         prompt = f'''Você é um especialista em marketing de afiliados brasileiro.
 Analise produtos e determine sua relevância para públicos-alvo específicos.
 Responda SEMPRE em JSON válido, sem markdown, sem texto extra.
@@ -154,7 +184,7 @@ Responda SEMPRE em JSON válido, sem markdown, sem texto extra.
 A persona abaixo descreve o PERFIL DO PÚBLICO-ALVO — não é o destinatário da mensagem.
 Use-a apenas para ajustar tom e relevância. NUNCA use o nome da persona no texto.
 Descrição: {_p(persona, "description", _p(persona, "descricao_perfil", ""))}
-Tom de comunicação: {_p(persona, "tone", _p(persona, "tom_de_voz", "informal"))}
+Tom de comunicação: {_estilo_para_texto(persona)}
 Categorias de interesse: {categorias}
 
 ## Produto
@@ -302,7 +332,29 @@ Responda APENAS com este JSON (sem justification, sem campos extras):
                 return obj.get(key, default)
             return getattr(obj, key, default)
 
-        nome = _p(oferta, "nome", _p(oferta, "titulo", "Produto"))
+        def _estilo_para_texto(persona) -> str:
+            el = _p(persona, "estilo_linguagem", None)
+            if not el:
+                return _p(persona, "tom_de_voz", "informal")
+            if isinstance(el, dict):
+                tom      = el.get("tom", 5)
+                linguagem = el.get("linguagem", 5)
+                abordagem = el.get("abordagem", 5)
+                energia  = el.get("energia", 5)
+                emoji    = el.get("emoji", 5)
+            else:
+                tom      = getattr(el, "tom", 5)
+                linguagem = getattr(el, "linguagem", 5)
+                abordagem = getattr(el, "abordagem", 5)
+                energia  = getattr(el, "energia", 5)
+                emoji    = getattr(el, "emoji", 5)
+            partes = []
+            partes.append("casual" if tom < 4 else ("formal" if tom > 6 else "moderado"))
+            partes.append("linguagem simples" if linguagem < 4 else ("linguagem técnica" if linguagem > 6 else "linguagem acessível"))
+            partes.append("abordagem informativa" if abordagem < 4 else ("abordagem persuasiva" if abordagem > 6 else "abordagem equilibrada"))
+            partes.append("energia tranquila" if energia < 4 else ("energia empolgante" if energia > 6 else "energia moderada"))
+            partes.append("sem emojis" if emoji < 3 else ("uso intenso de emojis" if emoji > 7 else "emojis moderados"))
+            return ", ".join(partes)
         preco_original = float(_p(oferta, "preco_original", 0) or 0)
         preco_desconto = float(_p(oferta, "preco_atual", _p(oferta, "preco_com_desconto", 0)) or 0)
         desconto = float(_p(oferta, "percentual_desconto", 0) or 0)
@@ -315,7 +367,7 @@ Crie APENAS o texto final da oferta (sem JSON, sem markdown, sem explicações) 
 
 Persona:
 - Perfil: {_p(persona, "descricao_perfil", "")}
-- Tom: {_p(persona, "tom_de_voz", "informal")}
+- Tom: {_estilo_para_texto(persona)}
 
 Produto:
 - Nome: {nome}

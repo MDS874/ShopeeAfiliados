@@ -297,3 +297,150 @@ def tarefa_verificar_trials(self) -> dict:
     except Exception as exc:
         logger.error(f"Erro em tarefa_verificar_trials: {exc}")
         raise self.retry(exc=exc)
+
+
+@celery_app.task(
+    bind=True,
+    name="app.workers.geral.tasks.tarefa_calcular_persona_health",
+    max_retries=2,
+    default_retry_delay=120,
+)
+def tarefa_calcular_persona_health(self) -> dict:
+    """
+    Calcula e persiste o PersonaHealth para todas as personas ativas.
+
+    Fórmula:
+      health_score = (taxa_aprovacao_ia × 60) + ((1 - taxa_pre_rejeicao) × 40)
+
+    Status:
+      - saudavel  : score ≥ 60
+      - atencao   : 35 ≤ score < 60
+      - critico   : score < 35
+      - sem_dados : nenhum produto analisado na janela
+
+    Queue: default (WorkerGeral)
+    Execução: diária às 03:00 (via APScheduler)
+    """
+    async def _run() -> dict:
+        from datetime import timedelta
+        from sqlalchemy import select, func, and_
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from app.nucleo.banco import FabricaSessaoAsync
+        from app.modelos.persona import Persona
+        from app.modelos.produto_shopee import AnaliseProdutoPersona
+        from app.modelos.pre_rejected_log import PreRejectedLog
+        from app.modelos.persona_health import PersonaHealth
+        from datetime import datetime, timezone
+
+        JANELA_DIAS = 30
+        agora = datetime.now(timezone.utc)
+        inicio_janela = agora - timedelta(days=JANELA_DIAS)
+
+        calculados = 0
+        async with FabricaSessaoAsync() as sessao:
+            res = await sessao.execute(
+                select(Persona).where(Persona.ativa == True)  # noqa: E712
+            )
+            personas = res.scalars().all()
+
+            for persona in personas:
+                # Contagem de análises que passaram pelo pré-filtro na janela
+                res_pre_aprovados = await sessao.execute(
+                    select(func.count(AnaliseProdutoPersona.id)).where(
+                        AnaliseProdutoPersona.persona_id == persona.id,
+                        AnaliseProdutoPersona.gerado_em >= inicio_janela,
+                        # registros gerados pela IA começam com justificativa que não tem "Pré-filtro:"
+                        ~AnaliseProdutoPersona.justificativa.like("Pré-filtro:%"),
+                    )
+                )
+                total_pre_aprovados = res_pre_aprovados.scalar_one() or 0
+
+                # IA aprovados (relevante=True)
+                res_ia_aprovados = await sessao.execute(
+                    select(func.count(AnaliseProdutoPersona.id)).where(
+                        AnaliseProdutoPersona.persona_id == persona.id,
+                        AnaliseProdutoPersona.gerado_em >= inicio_janela,
+                        AnaliseProdutoPersona.relevante == True,  # noqa: E712
+                    )
+                )
+                total_ia_aprovados = res_ia_aprovados.scalar_one() or 0
+
+                # Pré-rejeitados na janela (via pre_rejected_log)
+                res_pre_rejeitados = await sessao.execute(
+                    select(func.count(PreRejectedLog.id)).where(
+                        PreRejectedLog.persona_id == persona.id,
+                        PreRejectedLog.criado_em >= inicio_janela,
+                    )
+                )
+                total_pre_rejeitados = res_pre_rejeitados.scalar_one() or 0
+
+                total_produtos = total_pre_aprovados + total_pre_rejeitados
+
+                if total_produtos == 0:
+                    health_score = 0.0
+                    taxa_aprovacao_ia = 0.0
+                    taxa_pre_rejeicao = 0.0
+                    status = "sem_dados"
+                else:
+                    taxa_aprovacao_ia = (
+                        total_ia_aprovados / total_pre_aprovados
+                        if total_pre_aprovados else 0.0
+                    )
+                    taxa_pre_rejeicao = total_pre_rejeitados / total_produtos
+                    health_score = (taxa_aprovacao_ia * 60) + ((1 - taxa_pre_rejeicao) * 40)
+                    health_score = round(health_score, 1)
+
+                    if health_score >= 60:
+                        status = "saudavel"
+                    elif health_score >= 35:
+                        status = "atencao"
+                    else:
+                        status = "critico"
+
+                # Upsert: INSERT … ON CONFLICT UPDATE
+                stmt = pg_insert(PersonaHealth).values(
+                    id=__import__("uuid").uuid4(),
+                    persona_id=persona.id,
+                    health_score=health_score,
+                    taxa_aprovacao_ia=round(taxa_aprovacao_ia, 4),
+                    taxa_pre_rejeicao=round(taxa_pre_rejeicao, 4),
+                    total_analisados=total_produtos,
+                    status=status,
+                    janela_dias=JANELA_DIAS,
+                    calculado_em=agora,
+                ).on_conflict_do_update(
+                    constraint="uq_persona_health_persona",
+                    set_={
+                        "health_score": health_score,
+                        "taxa_aprovacao_ia": round(taxa_aprovacao_ia, 4),
+                        "taxa_pre_rejeicao": round(taxa_pre_rejeicao, 4),
+                        "total_analisados": total_produtos,
+                        "status": status,
+                        "janela_dias": JANELA_DIAS,
+                        "calculado_em": agora,
+                    },
+                )
+                await sessao.execute(stmt)
+                calculados += 1
+
+                if status == "critico":
+                    logger.warning(
+                        "Persona com status CRÍTICO",
+                        extra={
+                            "persona_id": str(persona.id),
+                            "health_score": health_score,
+                            "total_analisados": total_produtos,
+                        },
+                    )
+
+            await sessao.commit()
+
+        logger.info(f"Persona health calculado para {calculados} personas")
+        return {"status": "ok", "calculados": calculados}
+
+    try:
+        return asyncio.run(_run())
+    except Exception as exc:
+        logger.error(f"Erro em tarefa_calcular_persona_health: {exc}", exc_info=True)
+        raise self.retry(exc=exc)
+

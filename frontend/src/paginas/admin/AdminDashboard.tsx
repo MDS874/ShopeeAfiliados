@@ -38,8 +38,14 @@ export default function PaginaAdminDashboard() {
 
   if (carregando || !dados) {
     return (
-      <div className="p-6">
-        <h1 className="text-2xl font-bold text-gray-900 mb-6">Dashboard Gerencial</h1>
+      <div>
+        <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center gap-3 shrink-0">
+          <BarChart3 className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Dashboard Gerencial</h1>
+            <p className="text-sm text-gray-500">Visão geral do sistema AfiliadoIA</p>
+          </div>
+        </div>
         <div className="flex items-center justify-center h-64 text-gray-400">Carregando...</div>
       </div>
     )
@@ -63,12 +69,14 @@ export default function PaginaAdminDashboard() {
   const maxPubs = Math.max(...dados.publicacoes_por_dia.map((p) => p.quantidade), 1)
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Dashboard Gerencial</h1>
-          <p className="text-sm text-gray-500 mt-1">Visão geral do sistema AfiliadoIA</p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <BarChart3 className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Dashboard Gerencial</h1>
+            <p className="text-sm text-gray-500">Visão geral do sistema AfiliadoIA</p>
+          </div>
         </div>
         <select
           className="input w-auto"
@@ -81,6 +89,7 @@ export default function PaginaAdminDashboard() {
           <option value={365}>Último ano</option>
         </select>
       </div>
+      <div className="p-6 space-y-6">
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -185,6 +194,7 @@ export default function PaginaAdminDashboard() {
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   )

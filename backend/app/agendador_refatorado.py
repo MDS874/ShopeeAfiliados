@@ -118,6 +118,13 @@ def verificar_trials_expirados() -> None:
     logger.info("Job: verificação de trials enfileirada (WorkerGeral)")
 
 
+def disparar_calcular_persona_health() -> None:
+    """Calcula e persiste PersonaHealth para todas as personas ativas → default queue."""
+    from app.workers.geral.tasks import tarefa_calcular_persona_health
+    tarefa_calcular_persona_health.delay()
+    logger.info("Job: cálculo de persona health enfileirado (WorkerGeral)")
+
+
 # ────────────────────────────────────────────────────────────────────────────────
 # SCHEDULER PRINCIPAL
 # ────────────────────────────────────────────────────────────────────────────────
@@ -214,6 +221,15 @@ def iniciar_agendador() -> None:
         name="[Geral Worker] Verificação de Trials",
         replace_existing=True,
         misfire_grace_time=300,
+    )
+
+    scheduler.add_job(
+        disparar_calcular_persona_health,
+        trigger=CronTrigger(hour=3, minute=0, timezone="America/Sao_Paulo"),
+        id="persona_health",
+        name="[Geral Worker] Cálculo Persona Health Score",
+        replace_existing=True,
+        misfire_grace_time=600,
     )
 
     # ═══════════════════════════════════════════════════════════════════════

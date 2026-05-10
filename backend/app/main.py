@@ -133,8 +133,10 @@ def _registrar_rotas(app: FastAPI) -> None:
     from app.api.redirect import router as roteador_redirect
     from app.api.webhooks import roteador as roteador_webhooks
     from app.api.categorias_shopee import roteador as roteador_categorias_shopee
+    from app.api.categorias import roteador as roteador_categorias
     from app.api.monitoramento import roteador as roteador_monitoramento
     from app.api.publicacoes import roteador as roteador_publicacoes
+    from app.api.eventos import roteador as roteador_eventos
 
     app.include_router(roteador_auth, prefix="/auth", tags=["Autenticação"])
     app.include_router(roteador_usuarios, prefix="/usuarios", tags=["Usuários"])
@@ -148,8 +150,10 @@ def _registrar_rotas(app: FastAPI) -> None:
     app.include_router(roteador_redirect)  # Rota pública /r/{slug}
     app.include_router(roteador_webhooks, prefix="/webhooks", tags=["Webhooks"])
     app.include_router(roteador_categorias_shopee, tags=["Categorias Shopee"])
+    app.include_router(roteador_categorias, tags=["Categorias"])
     app.include_router(roteador_monitoramento, tags=["Monitoramento"])
     app.include_router(roteador_publicacoes, tags=["Publicações"])
+    app.include_router(roteador_eventos, prefix="/eventos", tags=["Eventos"])
 
     # ── Health check ────────────────────────────────────
     @app.get("/saude", tags=["Sistema"], summary="Health check")

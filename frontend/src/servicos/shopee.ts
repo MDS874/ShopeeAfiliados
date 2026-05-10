@@ -190,6 +190,14 @@ export const shopeeServico = {
     return data.dados as { mensagem: string }
   },
 
+  // Remove análises anteriores e despacha nova análise de IA para um produto
+  async reanalisarProduto(produtoId: string): Promise<{ mensagem: string; produto_id: string }> {
+    const { data } = await api.post<RespostaBase<{ mensagem: string; produto_id: string }>>(
+      `/shopee/produtos/${produtoId}/reanalisar`
+    )
+    return data.dados as { mensagem: string; produto_id: string }
+  },
+
   // Envia produto aprovado para grupo WhatsApp
   async enviarProdutoParaGrupo(produtoId: string, forcarReenvio: boolean = false): Promise<{ mensagem: string; total: number; analise_disparada: boolean }> {
     const { data } = await api.post<RespostaBase<{ mensagem: string; total: number; analise_disparada: boolean }>>(

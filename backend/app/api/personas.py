@@ -17,7 +17,7 @@ from app.nucleo.dependencias import obter_usuario_atual
 from app.esquemas.comum import RespostaBase, RespostaPaginada
 from app.esquemas.persona import (
     GrupoCriar, GrupoAtualizar, GrupoResposta,
-    PersonaAtualizar, PersonaCriar, PersonaResposta,
+    PersonaAtualizar, PersonaCriar, PersonaResposta, PersonaHealthResposta,
 )
 
 roteador = APIRouter()
@@ -30,7 +30,6 @@ class IdentificarCategoriasEntrada(BaseModel):
     nome: str
     descricao_perfil: str
     categorias_interesse: list[str] = []
-    tom_de_voz: str = ""
 
 
 # ── Helper: garantir ownership ────────────────────────────────────────
@@ -83,7 +82,6 @@ async def identificar_categorias_ia(
         "nome": dados.nome,
         "descricao_perfil": dados.descricao_perfil,
         "categorias_interesse": dados.categorias_interesse,
-        "tom_de_voz": dados.tom_de_voz,
     }
 
     try:
@@ -193,7 +191,7 @@ async def criar_persona(
         nome=dados.nome,
         descricao_perfil=dados.descricao_perfil,
         categorias_interesse=dados.categorias_interesse,
-        tom_de_voz=dados.tom_de_voz,
+        estilo_linguagem=dados.estilo_linguagem.model_dump(),
         pontuacao_minima=dados.pontuacao_minima,
         min_comissao=dados.min_comissao,
         fetch_profile=dados.fetch_profile.model_dump() if dados.fetch_profile else None,
@@ -251,9 +249,13 @@ async def atualizar_persona(
 
     campos = dados.model_dump(exclude_unset=True)
     for campo, valor in campos.items():
-        setattr(persona, campo, valor)
-        if campo == "fetch_profile":
-            flag_modified(persona, "fetch_profile")
+        if campo in ("fetch_profile", "estilo_linguagem") and isinstance(valor, dict):
+            setattr(persona, campo, valor)
+            flag_modified(persona, campo)
+        else:
+            setattr(persona, campo, valor)
+            if campo == "fetch_profile":
+                flag_modified(persona, "fetch_profile")
 
     await sessao.commit()
     await sessao.refresh(persona)
@@ -398,3 +400,52 @@ async def desvincular_grupo(
     grupo = await _obter_grupo_da_persona(grupo_id, persona_id, sessao)
     grupo.ativo = False
     await sessao.commit()
+
+
+# ── Persona Health ─────────────────────────────────────────────────────────────
+
+@roteador.get(
+    "/{persona_id}/health",
+    response_model=RespostaBase[PersonaHealthResposta],
+    summary="Obter health score da persona",
+)
+async def obter_persona_health(
+    persona_id: UUID,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """
+    Retorna o score de saúde mais recente da persona.
+
+    O score é calculado diariamente (job das 03h) com base nos últimos 30 dias:
+      - ``health_score``: 0–100
+      - ``status``: ``saudavel`` (≥60) | ``atencao`` (35–59) | ``critico`` (<35) | ``sem_dados``
+
+    Status ``critico`` indica que a persona está rejeitando quase tudo ou a IA
+    está reprovando a maioria — o usuário deve revisar categorias e keywords.
+    """
+    from app.modelos.persona_health import PersonaHealth
+
+    await _obter_persona_do_usuario(persona_id, usuario.id, sessao)
+
+    res = await sessao.execute(
+        select(PersonaHealth).where(PersonaHealth.persona_id == persona_id)
+    )
+    health = res.scalar_one_or_none()
+
+    if not health:
+        # Retorna sem_dados enquanto o job ainda não rodou
+        return RespostaBase.sucesso(
+            PersonaHealthResposta(
+                persona_id=persona_id,
+                health_score=0.0,
+                taxa_aprovacao_ia=0.0,
+                taxa_pre_rejeicao=0.0,
+                total_analisados=0,
+                status="sem_dados",
+                janela_dias=30,
+                calculado_em=None,
+            )
+        )
+
+    return RespostaBase.sucesso(PersonaHealthResposta.model_validate(health))

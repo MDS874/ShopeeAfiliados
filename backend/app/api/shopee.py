@@ -297,6 +297,34 @@ async def analisar_todos_produtos(
     })
 
 
+@roteador.post(
+    "/produtos/{produto_id}/reanalisar",
+    response_model=RespostaBase[dict],
+    summary="Reanalisar um produto individualmente",
+)
+async def reanalisar_produto(
+    produto_id: uuid.UUID,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """Remove análises anteriores e despacha nova análise de IA para o produto."""
+    from sqlalchemy import delete as _delete
+    from app.worker import tarefa_analisar_produto_shopee
+
+    produto = await sessao.get(ProdutoShopee, produto_id)
+    if not produto:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Produto não encontrado")
+
+    await sessao.execute(
+        _delete(AnaliseProdutoPersona).where(AnaliseProdutoPersona.produto_id == produto_id)
+    )
+    await sessao.commit()
+
+    tarefa_analisar_produto_shopee.delay(str(produto_id))
+
+    return RespostaBase.sucesso({"mensagem": "Reanálise iniciada", "produto_id": str(produto_id)})
+
+
 @roteador.get(
     "/produtos/{produto_id}/analises",
     response_model=RespostaBase[list[AnaliseProdutoPersonaResposta]],

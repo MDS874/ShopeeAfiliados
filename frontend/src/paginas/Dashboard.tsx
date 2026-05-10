@@ -15,6 +15,7 @@ import {
   Wifi,
   WifiOff,
   Bot,
+  LayoutDashboard,
   Loader2,
   AlertCircle,
   Trophy,
@@ -225,12 +226,14 @@ export default function PaginaDashboard() {
   }
 
   return (
-    <div className="p-8 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-          <p className="text-sm text-gray-500 mt-1">Visão geral do seu desempenho</p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <LayoutDashboard className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Dashboard</h1>
+            <p className="text-sm text-gray-500">Visão geral do seu desempenho</p>
+          </div>
         </div>
         <div className="flex gap-1 bg-gray-100 rounded-lg p-1">
           {(Object.keys(periodosLabel) as Periodo[]).map((p) => (
@@ -248,7 +251,7 @@ export default function PaginaDashboard() {
           ))}
         </div>
       </div>
-
+      <div className="p-8 space-y-6">
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {kpiCards.map(({ label, valor, kpi, icone: Icone, cor, bg }) => {
@@ -463,6 +466,7 @@ export default function PaginaDashboard() {
           </div>
         </div>
       )}
+    </div>
     </div>
   )
 }

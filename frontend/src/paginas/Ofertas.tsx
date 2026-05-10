@@ -5,14 +5,17 @@ import {
   BookmarkPlus,
   CalendarDays,
   ChevronDown,
+  ClipboardList,
   Clock,
   ExternalLink,
   Filter,
   Loader2,
+  RefreshCw,
   Search,
   Send,
   ShoppingCart,
   Star,
+  Tag,
   TrendingUp,
   X,
 } from 'lucide-react'
@@ -146,18 +149,18 @@ function SeletorCategorias({
   )
 }
 
-function PainelFiltros({
+function FlyoutFiltros({
+  aberto,
+  onFechar,
   filtros,
   onChange,
   opcoesCategoria,
-  busca,
-  onBusca,
 }: {
+  aberto: boolean
+  onFechar: () => void
   filtros: FiltrosState
   onChange: (f: FiltrosState) => void
   opcoesCategoria: string[]
-  busca: string
-  onBusca: (v: string) => void
 }) {
   const temFiltros = !!(
     filtros.origem ||
@@ -172,139 +175,177 @@ function PainelFiltros({
     filtros.ordem !== 'desc'
   )
 
+  if (!aberto) return null
+
   return (
-    <div className="card p-4">
-      <div className="flex flex-wrap gap-3 items-center">
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Filter className="w-4 h-4 text-gray-500" />
-          <span className="text-sm font-medium text-gray-700">Filtros</span>
+    <>
+      {/* Overlay */}
+      <div
+        className="fixed inset-0 z-[200] bg-black/30"
+        onClick={onFechar}
+      />
+
+      {/* Drawer */}
+      <div className="fixed right-0 top-0 h-full z-[201] w-80 bg-white shadow-2xl flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+          <div className="flex items-center gap-2">
+            <Filter className="w-4 h-4 text-brand-600" />
+            <span className="font-semibold text-gray-900">Filtros</span>
+          </div>
+          <button onClick={onFechar} className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors">
+            <X className="w-4 h-4 text-gray-500" />
+          </button>
         </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            value={busca}
-            onChange={(e) => onBusca(e.target.value)}
-            placeholder="Buscar por nome..."
-            className="input pl-9 w-52"
-          />
+        {/* Corpo com scroll */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+
+          <div>
+            <label className="label">Origem</label>
+            <select
+              value={filtros.origem}
+              onChange={(e) => onChange({ ...filtros, origem: e.target.value })}
+              className="input"
+            >
+              <option value="">Todas as origens</option>
+              <option value="api">API automática</option>
+              <option value="monitoramento">Monitoramento</option>
+              <option value="manual">Manual</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="label">Loja</label>
+            <select
+              value={filtros.loja}
+              onChange={(e) => onChange({ ...filtros, loja: e.target.value })}
+              className="input"
+            >
+              <option value="">Todas as lojas</option>
+              <option value="shopee">Shopee</option>
+              <option value="mercado_livre">Mercado Livre</option>
+              <option value="amazon">Amazon</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="label">Status</label>
+            <select
+              value={filtros.status}
+              onChange={(e) => onChange({ ...filtros, status: e.target.value })}
+              className="input"
+            >
+              <option value="">Todos</option>
+              <option value="pendente">Pendente</option>
+              <option value="aprovado">Aprovado</option>
+              <option value="rejeitado">Rejeitado</option>
+              <option value="enviado">Enviado</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="label">Categorias</label>
+            <SeletorCategorias
+              opcoes={opcoesCategoria}
+              selecionados={filtros.categorias}
+              onChange={(cats) => onChange({ ...filtros, categorias: cats })}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label">Comissão mín. %</label>
+              <input
+                type="number"
+                placeholder="0"
+                value={filtros.comissao_min_pct}
+                onChange={(e) => onChange({ ...filtros, comissao_min_pct: e.target.value })}
+                className="input"
+                min={0}
+                max={100}
+              />
+            </div>
+            <div>
+              <label className="label">Comissão mín. R$</label>
+              <input
+                type="number"
+                placeholder="0"
+                value={filtros.comissao_min_brl}
+                onChange={(e) => onChange({ ...filtros, comissao_min_brl: e.target.value })}
+                className="input"
+                min={0}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="label flex items-center gap-1.5">
+              <CalendarDays className="w-3.5 h-3.5" /> Coleta (de)
+            </label>
+            <input
+              type="date"
+              value={filtros.data_de}
+              onChange={(e) => onChange({ ...filtros, data_de: e.target.value })}
+              className="input"
+            />
+          </div>
+          <div>
+            <label className="label flex items-center gap-1.5">
+              <CalendarDays className="w-3.5 h-3.5" /> Coleta (até)
+            </label>
+            <input
+              type="date"
+              value={filtros.data_ate}
+              onChange={(e) => onChange({ ...filtros, data_ate: e.target.value })}
+              className="input"
+            />
+          </div>
+
+          <div>
+            <label className="label flex items-center gap-1.5">
+              <ArrowUpDown className="w-3.5 h-3.5" /> Ordenar por
+            </label>
+            <select
+              value={filtros.ordenar_por}
+              onChange={(e) => onChange({ ...filtros, ordenar_por: e.target.value })}
+              className="input"
+            >
+              <option value="buscado_em">Data de coleta</option>
+              <option value="comissao">Comissão %</option>
+              <option value="preco">Preço</option>
+              <option value="avaliacao">Avaliação</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="label">Ordem</label>
+            <select
+              value={filtros.ordem}
+              onChange={(e) => onChange({ ...filtros, ordem: e.target.value })}
+              className="input"
+            >
+              <option value="desc">Maior primeiro</option>
+              <option value="asc">Menor primeiro</option>
+            </select>
+          </div>
         </div>
 
-        <select
-          value={filtros.origem}
-          onChange={(e) => onChange({ ...filtros, origem: e.target.value })}
-          className="input min-w-[160px]"
-        >
-          <option value="">Todas as origens</option>
-          <option value="api">API automatica</option>
-          <option value="monitoramento">Monitoramento</option>
-          <option value="manual">Manual</option>
-        </select>
-
-        <select
-          value={filtros.loja}
-          onChange={(e) => onChange({ ...filtros, loja: e.target.value })}
-          className="input min-w-[150px]"
-        >
-          <option value="">Todas as lojas</option>
-          <option value="shopee">Shopee</option>
-          <option value="mercado_livre">Mercado Livre</option>
-          <option value="amazon">Amazon</option>
-        </select>
-
-        <select
-          value={filtros.status}
-          onChange={(e) => onChange({ ...filtros, status: e.target.value })}
-          className="input min-w-[155px]"
-        >
-          <option value="">Todos os status</option>
-          <option value="pendente">Pendente</option>
-          <option value="aprovado">Aprovado</option>
-          <option value="rejeitado">Rejeitado</option>
-          <option value="enviado">Enviado</option>
-        </select>
-
-        <SeletorCategorias
-          opcoes={opcoesCategoria}
-          selecionados={filtros.categorias}
-          onChange={(cats) => onChange({ ...filtros, categorias: cats })}
-        />
-
-        <input
-          type="number"
-          placeholder="Comissao min. %"
-          value={filtros.comissao_min_pct}
-          onChange={(e) => onChange({ ...filtros, comissao_min_pct: e.target.value })}
-          className="input w-36"
-          min={0}
-          max={100}
-        />
-
-        <input
-          type="number"
-          placeholder="Comissao min. R$"
-          value={filtros.comissao_min_brl}
-          onChange={(e) => onChange({ ...filtros, comissao_min_brl: e.target.value })}
-          className="input w-36"
-          min={0}
-        />
-
-        <div className="flex items-center gap-1.5 shrink-0 ml-1">
-          <CalendarDays className="w-4 h-4 text-gray-500" />
-          <span className="text-sm font-medium text-gray-700">Coleta</span>
-        </div>
-
-        <input
-          type="date"
-          title="Data de coleta (de)"
-          value={filtros.data_de}
-          onChange={(e) => onChange({ ...filtros, data_de: e.target.value })}
-          className="input w-38"
-        />
-        <span className="text-xs text-gray-400">até</span>
-        <input
-          type="date"
-          title="Data de coleta (até)"
-          value={filtros.data_ate}
-          onChange={(e) => onChange({ ...filtros, data_ate: e.target.value })}
-          className="input w-38"
-        />
-
-        <div className="flex items-center gap-1.5 shrink-0 ml-1">
-          <ArrowUpDown className="w-4 h-4 text-gray-500" />
-          <span className="text-sm font-medium text-gray-700">Ordenar</span>
-        </div>
-
-        <select
-          value={filtros.ordenar_por}
-          onChange={(e) => onChange({ ...filtros, ordenar_por: e.target.value })}
-          className="input min-w-[160px]"
-        >
-          <option value="buscado_em">Data de coleta</option>
-          <option value="comissao">Comissão %</option>
-          <option value="preco">Preço</option>
-          <option value="avaliacao">Avaliação</option>
-        </select>
-
-        <select
-          value={filtros.ordem}
-          onChange={(e) => onChange({ ...filtros, ordem: e.target.value })}
-          className="input w-28"
-        >
-          <option value="desc">Maior primeiro</option>
-          <option value="asc">Menor primeiro</option>
-        </select>
-
-        {temFiltros && (
+        {/* Rodapé */}
+        <div className="px-5 py-4 border-t border-gray-200 flex gap-3">
           <button
             onClick={() => onChange(FILTROS_VAZIO)}
-            className="text-xs text-gray-500 hover:text-gray-900 flex items-center gap-1"
+            disabled={!temFiltros}
+            className="flex-1 btn-secundario disabled:opacity-40"
           >
-            <X className="w-3.5 h-3.5" /> Limpar filtros
+            Restaurar
           </button>
-        )}
+          <button onClick={onFechar} className="flex-1 btn-primario">
+            Aplicar
+          </button>
+        </div>
       </div>
-    </div>
+    </>
   )
 }
 
@@ -319,6 +360,8 @@ function CardOferta({
 }) {
   const [imagemCarregada, setImagemCarregada] = useState(false)
   const [enviandoGrupo, setEnviandoGrupo] = useState(false)
+  const [reanalisando, setReanalisando] = useState(false)
+  const [mostrandoAnalises, setMostrandoAnalises] = useState(false)
 
   const noCatalogo = produto.status === 'aprovado'
   const diasParaExpirar = produto.expira_em
@@ -330,6 +373,18 @@ function CardOferta({
     if (expirado || atualizando) return
     const novoStatus: StatusProdutoShopee = noCatalogo ? 'rejeitado' : 'aprovado'
     await onAtualizarStatus(produto.id, novoStatus)
+  }
+
+  async function reanalisar() {
+    setReanalisando(true)
+    try {
+      await shopeeServico.reanalisarProduto(produto.id)
+      toast.success('Reanálise iniciada! Aguarde alguns instantes.')
+    } catch (e: any) {
+      toast.error(e.response?.data?.detail || 'Falha ao iniciar reanálise')
+    } finally {
+      setReanalisando(false)
+    }
   }
 
   async function enviarParaGrupo(forcarReenvio = false) {
@@ -487,7 +542,88 @@ function CardOferta({
             <ExternalLink className="w-4 h-4 text-gray-600" />
           </a>
         )}
+
+        <button
+          onClick={reanalisar}
+          disabled={reanalisando}
+          className="p-2 hover:bg-gray-100 rounded transition-colors disabled:opacity-50"
+          title="Reanalisar produto"
+        >
+          {reanalisando ? <Loader2 className="w-4 h-4 text-gray-600 animate-spin" /> : <RefreshCw className="w-4 h-4 text-gray-600" />}
+        </button>
+
+        <button
+          onClick={() => setMostrandoAnalises(true)}
+          className="p-2 hover:bg-gray-100 rounded transition-colors relative"
+          title="Ver análises"
+        >
+          <ClipboardList className="w-4 h-4 text-gray-600" />
+          {produto.total_analises > 0 && (
+            <span className="absolute -top-1 -right-1 text-[10px] font-bold leading-none bg-brand-600 text-white rounded-full w-4 h-4 flex items-center justify-center">
+              {produto.total_analises}
+            </span>
+          )}
+        </button>
       </div>
+
+      {mostrandoAnalises && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={() => setMostrandoAnalises(false)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl w-full max-w-lg max-h-[80vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <div>
+                <h2 className="font-semibold text-gray-900 text-sm line-clamp-1">{produto.nome}</h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {produto.total_analises} análise(s) · {produto.analises_relevantes} relevante(s)
+                </p>
+              </div>
+              <button onClick={() => setMostrandoAnalises(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                <X className="w-4 h-4 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1 divide-y divide-gray-100">
+              {produto.analises.length === 0 ? (
+                <p className="text-sm text-gray-400 text-center py-10">Nenhuma análise disponível</p>
+              ) : (
+                produto.analises.map((analise) => (
+                  <div key={analise.id} className="px-5 py-3 flex gap-3">
+                    <div className="shrink-0 mt-0.5">
+                      <span
+                        className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${
+                          analise.relevante
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-red-100 text-red-600'
+                        }`}
+                      >
+                        {analise.pontuacao_relevancia.toFixed(0)}
+                      </span>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-semibold text-gray-800">{analise.persona_nome}</p>
+                      {analise.justificativa && (
+                        <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">{analise.justificativa}</p>
+                      )}
+                    </div>
+                    <span
+                      className={`shrink-0 self-start px-2 py-0.5 text-[10px] font-semibold rounded ${
+                        analise.relevante ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-600'
+                      }`}
+                    >
+                      {analise.relevante ? 'Aprovado' : 'Rejeitado'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -504,6 +640,7 @@ export default function PaginaOfertas() {
   const [filtros, setFiltros] = useState<FiltrosState>(FILTROS_VAZIO)
   const [categoriasDisponiveis, setCategoriasDisponiveis] = useState<string[]>([])
   const [stats, setStats] = useState({ total: 0, aprovados: 0, pendentes: 0, enviados: 0 })
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false)
 
   useEffect(() => {
     const t = setTimeout(() => { setBuscaDebounced(busca); setPagina(1) }, 400)
@@ -560,12 +697,17 @@ export default function PaginaOfertas() {
   const totalPaginas = Math.ceil(total / POR_PAGINA)
 
   return (
-    <div className="p-8 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Ofertas</h1>
-        <p className="text-sm text-gray-500 mt-1">Todos os produtos armazenados na plataforma</p>
+    <div>
+      <div className="bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
+        <div className="flex items-center gap-3">
+          <Tag className="w-5 h-5 text-brand-600" />
+          <div>
+            <h1 className="text-lg font-bold text-gray-900">Ofertas</h1>
+            <p className="text-sm text-gray-500">Todos os produtos armazenados na plataforma</p>
+          </div>
+        </div>
       </div>
-
+      <div className="p-8 space-y-6">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: 'Total', valor: stats.total, cor: 'text-gray-900' },
@@ -580,12 +722,37 @@ export default function PaginaOfertas() {
         ))}
       </div>
 
-      <PainelFiltros
+      {/* Barra de busca + botão filtros */}
+      <div className="flex items-center gap-3">
+        <div className="relative flex-1 max-w-sm">
+          <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            value={busca}
+            onChange={(e) => { setBusca(e.target.value); setPagina(1) }}
+            placeholder="Buscar por nome..."
+            className="input pl-9 w-full"
+          />
+        </div>
+        <button
+          onClick={() => setFiltrosAbertos(true)}
+          className="btn-secundario flex items-center gap-2 relative"
+        >
+          <Filter className="w-4 h-4" />
+          Filtros
+          {(filtros.origem || filtros.loja || filtros.status || filtros.categorias.length > 0 ||
+            filtros.comissao_min_pct || filtros.comissao_min_brl || filtros.data_de || filtros.data_ate ||
+            filtros.ordenar_por !== 'buscado_em' || filtros.ordem !== 'desc') && (
+            <span className="w-2 h-2 rounded-full bg-brand-500 absolute -top-1 -right-1" />
+          )}
+        </button>
+      </div>
+
+      <FlyoutFiltros
+        aberto={filtrosAbertos}
+        onFechar={() => setFiltrosAbertos(false)}
         filtros={filtros}
         onChange={(f) => { setFiltros(f); setPagina(1) }}
         opcoesCategoria={categoriasDisponiveis}
-        busca={busca}
-        onBusca={(v) => { setBusca(v); setPagina(1) }}
       />
 
       {carregando ? (
@@ -622,6 +789,7 @@ export default function PaginaOfertas() {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

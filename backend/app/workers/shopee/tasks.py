@@ -11,6 +11,30 @@ from app.workers.celery_config import celery_app
 logger = get_task_logger("afiliadoia.workers.shopee")
 
 
+async def _resolver_categoria_canonica(cat_ids: list, sessao) -> int | None:
+    """Retorna o primeiro canonical leaf ID mapeado a partir dos IDs Shopee do produto."""
+    if not cat_ids:
+        return None
+    try:
+        from sqlalchemy import select as _select
+        from app.modelos.categoria import CategoriaLoja, Categoria
+        res = await sessao.execute(
+            _select(CategoriaLoja.categoria_id)
+            .join(Categoria, Categoria.id == CategoriaLoja.categoria_id)
+            .where(
+                CategoriaLoja.loja == "shopee",
+                CategoriaLoja.id_externo.in_([str(c) for c in cat_ids]),
+                Categoria.parent_id.isnot(None),
+            )
+            .limit(1)
+        )
+        row = res.scalar_one_or_none()
+        return row
+    except Exception as exc:
+        logger.warning("Falha ao resolver categoria canônica: %s", exc)
+        return None
+
+
 @celery_app.task(
     bind=True,
     name="app.workers.shopee.tasks.tarefa_buscar_ofertas_shopee",
@@ -109,6 +133,7 @@ def tarefa_buscar_ofertas_shopee(self) -> dict:
                         dados = normalizar_produto(node)
                         cat_ids = node.get("productCatIds") or []
                         dados["tags"] = await classificar_produto_db(cat_ids, sessao)
+                        dados["categoria_canonica_id"] = await _resolver_categoria_canonica(cat_ids, sessao)
 
                         # Resolve categoria ID → nome legível
                         if cat_ids:
@@ -564,6 +589,7 @@ REGRAS OBRIGATÓRIAS:
                     # 3. Classificar tags e upsert em produtos_shopee
                     cat_ids = dados_produto.get("categoria_ids") or []
                     dados_produto["tags"] = await classificar_produto_db(cat_ids, sessao)
+                    dados_produto["categoria_canonica_id"] = await _resolver_categoria_canonica(cat_ids, sessao)
                     dados_produto["origem"] = OrigemProduto.MONITORAMENTO
                     # Feature 1: armazena texto original para uso no prompt Gemini
                     if texto:
@@ -679,6 +705,7 @@ def tarefa_importar_ids_shopee(self, item_ids: list[str]) -> dict:
                 async with AsyncSessionLocal() as sessao:
                     cat_ids = dados_produto.get("categoria_ids") or []
                     dados_produto["tags"] = await classificar_produto_db(cat_ids, sessao)
+                    dados_produto["categoria_canonica_id"] = await _resolver_categoria_canonica(cat_ids, sessao)
 
                     dados_produto["origem"] = OrigemProduto.MANUAL
 
