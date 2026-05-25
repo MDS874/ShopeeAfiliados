@@ -52,10 +52,28 @@ class Usuario(Base, ModeloBase):
         comment="Email de acesso — único na plataforma",
     )
 
+    telefone: Mapped[Optional[str]] = mapped_column(
+        String(20),
+        nullable=True,
+        comment="Telefone do usuário (WhatsApp)",
+    )
+
     senha_hash: Mapped[str] = mapped_column(
         Text,
         nullable=False,
         comment="Hash bcrypt da senha — NUNCA armazenar senha em texto plano",
+    )
+
+    verificado: Mapped[bool] = mapped_column(
+        default=False,
+        nullable=False,
+        comment="True após confirmar o código de verificação",
+    )
+
+    codigo_verificacao: Mapped[Optional[str]] = mapped_column(
+        String(6),
+        nullable=True,
+        comment="Código de 6 dígitos para verificação de conta",
     )
 
     plano_id: Mapped[Optional[uuid.UUID]] = mapped_column(

@@ -22,6 +22,9 @@ export interface ProdutoResumo {
   percentual_desconto: number | null
   url_imagem: string | null
   shopee_product_id: string | null
+  percentual_comissao: number | null
+  valor_comissao: number | null
+  buscado_em: string | null
 }
 
 export interface CupomResumo {
@@ -50,6 +53,10 @@ export interface Envio {
   generated_message: string | null
   affiliate_url: string | null
   error_message: string | null
+  /** Prioridade na fila de envio (10=manual, 7=alta IA, 5=média IA, 1=baixa IA) */
+  prioridade_envio: number
+  /** Origem do envio: 'manual' = usuário enviou diretamente, 'auto' = IA aprovou */
+  origin: 'auto' | 'manual'
 }
 
 export interface FiltrosCampanha {
@@ -94,5 +101,9 @@ export const publicacoesServico = {
       '/publicacoes/filtros/campanhas'
     )
     return data.dados ?? []
+  },
+
+  async retentar(id: number, tipo: 'produto' | 'cupom'): Promise<void> {
+    await api.post(`/publicacoes/${id}/retentar`, null, { params: { tipo } })
   },
 }

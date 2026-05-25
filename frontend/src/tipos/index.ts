@@ -8,6 +8,7 @@
 export interface RegistroUsuario {
   nome: string
   email: string
+  telefone: string
   senha: string
 }
 
@@ -55,6 +56,7 @@ export interface PlanoResumido {
   marketplaces_permitidos: string[]
   max_publicacoes_dia: number
   duracao_trial_dias: number
+  nivel_monitoramento: number
 }
 
 export interface PlanoCompleto extends PlanoResumido {
@@ -230,6 +232,40 @@ export interface StatusSistema {
   renovacao_ou_expiracao: string | null
 }
 
+export interface ProdutosPipeline {
+  total: number
+  pendente: number
+  aprovado: number
+  rejeitado: number
+  enviado: number
+  novos_hoje: number
+}
+
+export interface AnaliseIAPipeline {
+  total: number
+  aprovadas: number
+  rejeitadas: number
+  taxa_aprovacao: number
+}
+
+export interface GruposPipeline {
+  total_grupos: number
+  total_membros: number
+}
+
+export interface MonitoramentoPipeline {
+  grupos_monitorados: number
+  capturas_hoje: number
+}
+
+export interface PipelineDashboard {
+  produtos: ProdutosPipeline
+  analise_ia: AnaliseIAPipeline
+  grupos: GruposPipeline
+  monitoramento: MonitoramentoPipeline
+  links_gerados: number
+}
+
 // ── API genérico ─────────────────────────────────────────────────────────────
 
 export interface RespostaBase<T> {
@@ -309,6 +345,10 @@ export interface AdminKPIs {
   publicacoes_hoje: number
   total_ofertas: number
   receita_estimada_total: number
+  total_produtos_shopee: number
+  analises_ia_hoje: number
+  instancias_conectadas: number
+  usuarios_com_credenciais_shopee: number
 }
 
 export interface AdminUsuariosPorPlano {
@@ -337,6 +377,34 @@ export interface FeatureFlag {
   nome: string
   descricao: string
   ativo: boolean
+}
+
+export interface AdminSessaoWhatsApp {
+  id: string
+  usuario_id: string
+  usuario_nome: string
+  usuario_email: string
+  numero_whatsapp: string | null
+  status: 'pendente' | 'conectado' | 'desconectado'
+  is_master: boolean
+  criado_em: string
+  dias_ativo: number
+  warming_override_dias: number | null
+  nivel_warming: number
+  limite_diario: number
+  label_nivel: string
+  grupos_monitorados: number
+  grupos_envio: number
+}
+
+// ── Afiliados / Credenciais ──────────────────────────────────────────────────
+
+export interface StatusCredenciaisShopee {
+  configurado: boolean
+  app_id_prefixo: string | null
+  status: 'ativo' | 'expirado' | 'invalido' | null
+  criado_em: string | null
+  atualizado_em: string | null
 }
 
 // ── WhatsApp ─────────────────────────────────────────────────────────────
@@ -463,7 +531,7 @@ export interface ScraperResultado {
 
 // ── Shopee ───────────────────────────────────────────────────────────────
 
-export type StatusProdutoShopee = 'pendente' | 'aprovado' | 'rejeitado' | 'enviado'
+export type StatusProdutoShopee = 'pendente' | 'aprovado' | 'rejeitado' | 'enviado' | 'expirado'
 export type OrigemProduto = 'api' | 'monitoramento' | 'manual'
 
 export interface ProdutoShopeeResposta {
@@ -514,6 +582,24 @@ export interface CampanhaShopeeResposta {
   max_envios_por_dia: number
   ativo: boolean
   total_grupos: number
+  // métricas calculadas
+  total_membros: number
+  total_enviados: number
+  total_pendentes: number
+  total_falhas: number
+  enviados_hoje: number
+}
+
+export interface MetricasCampanhasResposta {
+  limite_plano: number
+  limite_warming: number
+  dias_ativo_whatsapp: number
+  enviados_hoje_total: number
+  total_enviados_geral: number
+  nivel_warming_nome: string
+  nivel_warming_numero: number
+  proximo_nivel_em_dias: number
+  proximo_nivel_limite: number
 }
 
 export interface CampanhaShopeeCriar {

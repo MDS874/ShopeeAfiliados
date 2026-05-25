@@ -38,6 +38,8 @@ services:
         condition: service_healthy
       cache:
         condition: service_healthy
+      evolution_api:
+        condition: service_started
     env_file:
       - .env
     environment:
@@ -52,11 +54,9 @@ services:
       JWT_ALGORITHM: ${JWT_ALGORITHM}
       JWT_EXPIRATION_MINUTES: ${JWT_EXPIRATION_MINUTES}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
-      EVOLUTION_API_BASE_URL: ${EVOLUTION_API_BASE_URL}
-      DOCKER_NETWORK: afiliadoia_rede
+      EVOLUTION_API_BASE_URL: http://evolution_api:8080
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-changeme_evolution_global_key}
       ADMIN_EMAIL: ${ADMIN_EMAIL}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock  # Docker SDK para provisionar instâncias
     networks:
       - afiliadoia_rede
     healthcheck:
@@ -87,8 +87,6 @@ services:
       CELERY_BROKER_URL: redis://cache:6379/1
       CELERY_RESULT_BACKEND: redis://cache:6379/2
       DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - afiliadoia_rede
 
@@ -145,8 +143,6 @@ services:
       CELERY_BROKER_URL: redis://cache:6379/1
       CELERY_RESULT_BACKEND: redis://cache:6379/2
       DATABASE_URL: postgresql+psycopg://afiliadoia:afiliadoia_senha@banco:5432/afiliadoia
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - afiliadoia_rede
     deploy:
@@ -260,6 +256,25 @@ services:
       - afiliadoia_rede
 
   # ─────────────────────────────────────────────
+  # Landing Page — site institucional
+  # Prod: achadinhosia.com.br  |  App: app.achadinhosia.com.br
+  # ─────────────────────────────────────────────
+  landing:
+    build:
+      context: ./landing
+      dockerfile: Dockerfile
+      args:
+        # URL do app injetada em build time.
+        # Dev: http://localhost:3000  |  Prod: https://app.achadinhosia.com.br
+        VITE_APP_URL: ${APP_URL:-http://localhost:3000}
+    container_name: afiliadoia_landing
+    restart: unless-stopped
+    ports:
+      - "4000:80"
+    networks:
+      - afiliadoia_rede
+
+  # ─────────────────────────────────────────────
   # PostgreSQL 15
   # ─────────────────────────────────────────────
   banco:
@@ -302,6 +317,32 @@ services:
       timeout: 5s
       retries: 10
 
-  # Nota: Instâncias Evolution API são provisionadas DINAMICAMENTE via Docker SDK
-  # por usuário durante o onboarding. Não entram neste compose como serviços fixos.
-  # Ver: backend/app/modulos/publicador/evolution.py → provisionar_instancia()
+  # ─────────────────────────────────────────────
+  # Evolution API — Instâncias multi-tenant por usuário
+  # Um único container compartilhado; cada usuário tem sua própria "instance"
+  # gerenciada via REST (POST /instance/create). Sem containers por usuário.
+  # ─────────────────────────────────────────────
+  evolution_api:
+    image: evolution-api-custom:v2.3.7
+    container_name: afiliadoia_evolution
+    restart: unless-stopped
+    depends_on:
+      banco:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    environment:
+      AUTHENTICATION_TYPE: apikey
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:-changeme_evolution_global_key}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://afiliadoia:afiliadoia_senha@banco:5432/evolution_api
+      DATABASE_CONNECTION_CLIENT_NAME: evolution_api
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://cache:6379/3
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_LOCAL_ENABLED: "false"
+      LOG_LEVEL: INFO
+      LOG_BAILEYS: error
+    networks:
+      - afiliadoia_rede

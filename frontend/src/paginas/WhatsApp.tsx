@@ -1,6 +1,6 @@
 /**
  * Página WhatsApp — Conectar instância, ver QR Code, gerenciar conexão.
- * Primeiro passo do novo fluxo: WhatsApp → Grupos → Personas
+ * Suporta dois modos: QR Code (desktop) e Código de Pareamento (mobile/qualquer).
  */
 import { useEffect, useState, useCallback, useRef } from 'react'
 import {
@@ -14,6 +14,9 @@ import {
   RefreshCw,
   ArrowRight,
   Zap,
+  Hash,
+  Copy,
+  Check,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { whatsappServico } from '../servicos/whatsapp'
@@ -21,6 +24,20 @@ import type { WhatsappStatusResposta, WhatsappQRCodeResposta } from '../tipos'
 import toast from 'react-hot-toast'
 
 type Etapa = 'verificando' | 'nao-provisionado' | 'aguardando-qr' | 'conectado' | 'erro'
+type ModoConexao = 'qr' | 'pairing'
+
+/** Detecta se o usuário está em um dispositivo mobile */
+function isMobile(): boolean {
+  return /Mobi|Android|iPhone|iPad|iPod|Opera Mini|IEMobile|WPDesktop/i.test(
+    typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  )
+}
+
+/** Formata código de pareamento: "12345678" → "1234 5678" */
+function formatarPairingCode(code: string): string {
+  const clean = code.replace(/\s/g, '')
+  return clean.length === 8 ? `${clean.slice(0, 4)} ${clean.slice(4)}` : code
+}
 
 export default function PaginaWhatsApp() {
   const navigate = useNavigate()
@@ -30,9 +47,15 @@ export default function PaginaWhatsApp() {
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  // Ref para a etapa atual — evita closure stale no setInterval
   const etapaRef = useRef<Etapa>(etapa)
   etapaRef.current = etapa
+
+  // ── Pairing Code state ─────────────────────────────────────────────
+  const [modoConexao, setModoConexao] = useState<ModoConexao>(isMobile() ? 'pairing' : 'qr')
+  const [numero, setNumero] = useState('')
+  const [pairingCode, setPairingCode] = useState<string | null>(null)
+  const [copiado, setCopiado] = useState(false)
+  const mobile = isMobile()
 
   const pararPolling = useCallback(() => {
     if (pollRef.current) {
@@ -50,7 +73,6 @@ export default function PaginaWhatsApp() {
       }
       return false
     } catch {
-      // QR pode não estar pronto ainda — retorna false para retry
       return false
     }
   }, [])
@@ -80,21 +102,15 @@ export default function PaginaWhatsApp() {
     }
   }, [pararPolling])
 
-  // Polling inteligente: checa status E tenta QR code a cada ciclo
   const iniciarPolling = useCallback(() => {
     pararPolling()
     pollRef.current = setInterval(async () => {
       const etapaAtual = etapaRef.current
-      // Se já conectou ou saiu da tela, para
       if (etapaAtual === 'conectado' || etapaAtual === 'nao-provisionado') {
         pararPolling()
         return
       }
-
-      // Sempre checa status
       await verificarStatus()
-
-      // Se está aguardando QR e ainda não tem dados, tenta buscar
       if (etapaRef.current === 'aguardando-qr') {
         await carregarQRCode()
       }
@@ -103,8 +119,6 @@ export default function PaginaWhatsApp() {
 
   useEffect(() => {
     verificarStatus().then(() => {
-      // Se já tinha instância pendente (provisionada mas não conectada),
-      // busca o QR imediatamente e inicia polling sem precisar clicar
       if (etapaRef.current === 'aguardando-qr') {
         carregarQRCode()
         iniciarPolling()
@@ -125,22 +139,23 @@ export default function PaginaWhatsApp() {
       toast.success('Instância criada! Aguardando container iniciar...')
       setEtapa('aguardando-qr')
       setQrData(null)
+      setPairingCode(null)
 
-      // Aguardar container ficar pronto com retry progressivo
-      // Tenta 3x com intervalo crescente antes de iniciar o polling normal
       let qrObtido = false
       for (const delay of [5000, 5000, 5000]) {
         await new Promise((r) => setTimeout(r, delay))
         await verificarStatus()
         if (etapaRef.current === 'conectado') break
-        qrObtido = await carregarQRCode()
-        if (qrObtido) break
+        if (modoConexao === 'qr') {
+          qrObtido = await carregarQRCode()
+          if (qrObtido) break
+        } else {
+          break // pairing mode: usuário vai solicitar o código manualmente
+        }
       }
-
-      // Inicia polling contínuo (checa status + QR a cada 5s)
       iniciarPolling()
     } catch (e: unknown) {
-      const axiosErr = e as { response?: { status?: number; data?: { detail?: string } } }
+      const axiosErr = e as { response?: { status?: number } }
       if (axiosErr.response?.status === 409) {
         toast.error('Instância já existe. Atualizando status...')
         await verificarStatus()
@@ -160,6 +175,41 @@ export default function PaginaWhatsApp() {
     setCarregando(false)
   }
 
+  async function handleSolicitarPairingCode() {
+    const numeroLimpo = numero.replace(/\D/g, '')
+    if (numeroLimpo.length < 10) {
+      toast.error('Informe o número completo com código do país (ex: 5511999999999)')
+      return
+    }
+    setCarregando(true)
+    setPairingCode(null)
+    try {
+      const resp = await whatsappServico.solicitarPairingCode(numeroLimpo)
+      if (resp.erro) {
+        toast.error(resp.erro)
+        return
+      }
+      setPairingCode(resp.dados?.pairing_code ?? null)
+      iniciarPolling() // começa a aguardar conexão
+    } catch (e: unknown) {
+      const axiosErr = e as { response?: { data?: { detail?: string } } }
+      toast.error(axiosErr.response?.data?.detail ?? 'Erro ao solicitar código')
+    } finally {
+      setCarregando(false)
+    }
+  }
+
+  async function handleCopiarCodigo() {
+    if (!pairingCode) return
+    try {
+      await navigator.clipboard.writeText(pairingCode.replace(/\s/g, ''))
+      setCopiado(true)
+      setTimeout(() => setCopiado(false), 2000)
+    } catch {
+      toast.error('Não foi possível copiar')
+    }
+  }
+
   async function handleDesconectar() {
     if (!confirm('Deseja realmente desconectar o WhatsApp?')) return
     setCarregando(true)
@@ -169,6 +219,7 @@ export default function PaginaWhatsApp() {
       toast.success('WhatsApp desconectado')
       setStatusWa(null)
       setQrData(null)
+      setPairingCode(null)
       setEtapa('nao-provisionado')
     } catch {
       toast.error('Erro ao desconectar')
@@ -221,7 +272,6 @@ export default function PaginaWhatsApp() {
         ))}
       </div>
 
-      {/* Conteúdo principal */}
       <div className="max-w-2xl">
         {/* Verificando... */}
         {etapa === 'verificando' && (
@@ -249,17 +299,56 @@ export default function PaginaWhatsApp() {
         {/* Não provisionado — botão para iniciar */}
         {etapa === 'nao-provisionado' && (
           <div className="card">
-            <div className="card-body flex flex-col items-center justify-center py-16 text-center">
-              <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center mb-5">
+            <div className="card-body flex flex-col items-center justify-center py-12 text-center gap-5">
+              <div className="w-16 h-16 bg-green-50 rounded-full flex items-center justify-center">
                 <Zap className="w-8 h-8 text-green-600" />
               </div>
-              <h3 className="text-lg font-semibold text-gray-900 mb-2">
-                Conecte seu WhatsApp
-              </h3>
-              <p className="text-sm text-gray-500 max-w-sm mb-6">
-                Vamos criar uma instância exclusiva para sua conta. 
-                Você receberá um QR Code para escanear com o WhatsApp.
-              </p>
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                  Conecte seu WhatsApp
+                </h3>
+                <p className="text-sm text-gray-500 max-w-sm">
+                  Vamos criar uma instância exclusiva para sua conta.
+                </p>
+              </div>
+
+              {/* Aviso mobile */}
+              {mobile && (
+                <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-xs text-blue-800 max-w-sm text-left">
+                  <p className="font-semibold mb-1">📱 Acesso via celular detectado</p>
+                  <p>
+                    Vamos usar o <strong>Código de Pareamento</strong> — sem precisar de um segundo
+                    dispositivo para escanear QR Code.
+                  </p>
+                </div>
+              )}
+
+              {/* Seletor de modo */}
+              <div className="flex items-center gap-2 bg-gray-100 rounded-lg p-1">
+                <button
+                  onClick={() => setModoConexao('qr')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    modoConexao === 'qr'
+                      ? 'bg-white text-gray-900 shadow-sm'
+                      : 'text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  QR Code
+                </button>
+                <button
+                  onClick={() => setModoConexao('pairing')}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    modoConexao === 'pairing'
+                      ? 'bg-white text-gray-900 shadow-sm'
+                      : 'text-gray-500 hover:text-gray-700'
+                  }`}
+                >
+                  <Hash className="w-3.5 h-3.5" />
+                  Código de Pareamento
+                </button>
+              </div>
+
               <button
                 onClick={handleProvisionar}
                 disabled={carregando}
@@ -276,69 +365,195 @@ export default function PaginaWhatsApp() {
           </div>
         )}
 
-        {/* QR Code para escanear */}
+        {/* Aguardando conexão — QR Code ou Pairing Code */}
         {etapa === 'aguardando-qr' && (
           <div className="card">
-            <div className="card-header">
+            <div className="card-header flex items-center justify-between">
               <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                <QrCode className="w-4 h-4" />
-                Escaneie o QR Code
+                {modoConexao === 'qr' ? (
+                  <><QrCode className="w-4 h-4" /> Escaneie o QR Code</>
+                ) : (
+                  <><Hash className="w-4 h-4" /> Código de Pareamento</>
+                )}
               </h2>
+              {/* Toggle de modo durante a conexão */}
+              <div className="flex items-center gap-1 bg-gray-100 rounded-md p-0.5">
+                <button
+                  onClick={() => { setModoConexao('qr'); setPairingCode(null) }}
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                    modoConexao === 'qr' ? 'bg-white shadow-sm text-gray-800' : 'text-gray-500'
+                  }`}
+                >
+                  <QrCode className="w-3 h-3" /> QR
+                </button>
+                <button
+                  onClick={() => { setModoConexao('pairing'); setQrData(null) }}
+                  className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-medium transition-colors ${
+                    modoConexao === 'pairing' ? 'bg-white shadow-sm text-gray-800' : 'text-gray-500'
+                  }`}
+                >
+                  <Hash className="w-3 h-3" /> Código
+                </button>
+              </div>
             </div>
-            <div className="card-body flex flex-col items-center py-8">
-              {qrData?.qr_base64 ? (
+
+            <div className="card-body flex flex-col items-center py-8 gap-5">
+
+              {/* ── QR Code mode ── */}
+              {modoConexao === 'qr' && (
                 <>
-                  <div className="bg-white p-4 rounded-xl border-2 border-gray-100 mb-4">
-                    <img
-                      src={
-                        qrData.qr_base64.startsWith('data:')
-                          ? qrData.qr_base64
-                          : `data:image/png;base64,${qrData.qr_base64}`
-                      }
-                      alt="QR Code WhatsApp"
-                      className="w-64 h-64"
-                    />
-                  </div>
-                  {qrData.pairing_code && (
-                    <p className="text-xs text-gray-500 mb-4">
-                      Código de pareamento: <strong className="font-mono">{qrData.pairing_code}</strong>
-                    </p>
+                  {qrData?.qr_base64 ? (
+                    <div className="bg-white p-4 rounded-xl border-2 border-gray-100">
+                      <img
+                        src={
+                          qrData.qr_base64.startsWith('data:')
+                            ? qrData.qr_base64
+                            : `data:image/png;base64,${qrData.qr_base64}`
+                        }
+                        alt="QR Code WhatsApp"
+                        className="w-64 h-64"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center py-6">
+                      <Loader2 className="w-8 h-8 animate-spin text-green-600 mb-3" />
+                      <p className="text-sm text-gray-500">Inicializando instância...</p>
+                      <p className="text-[10px] text-gray-400 mt-1">
+                        O QR Code aparecerá automaticamente quando o servidor estiver pronto
+                      </p>
+                    </div>
                   )}
+
+                  <div className="bg-green-50 rounded-lg p-4 text-xs text-green-800 max-w-sm w-full">
+                    <p className="font-medium mb-1">Como conectar:</p>
+                    <ol className="text-left space-y-1 list-decimal list-inside">
+                      <li>Abra o WhatsApp no seu celular</li>
+                      <li>Toque em &quot;Mais opções&quot; (⋮) → Dispositivos conectados</li>
+                      <li>Toque em &quot;Conectar um dispositivo&quot;</li>
+                      <li>Escaneie o QR Code acima</li>
+                    </ol>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={handleRecarregarQR}
+                      disabled={carregando}
+                      className="btn-secundario text-xs"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${carregando ? 'animate-spin' : ''}`} />
+                      Recarregar QR
+                    </button>
+                    <span className="text-[10px] text-gray-400 flex items-center gap-1">
+                      <Wifi className="w-3 h-3" />
+                      Verificando conexão automaticamente...
+                    </span>
+                  </div>
                 </>
-              ) : (
-                <div className="flex flex-col items-center py-8">
-                  <Loader2 className="w-8 h-8 animate-spin text-green-600 mb-3" />
-                  <p className="text-sm text-gray-500">Inicializando instância...</p>
-                  <p className="text-[10px] text-gray-400 mt-1">
-                    O QR Code aparecerá automaticamente quando o servidor estiver pronto
-                  </p>
-                </div>
               )}
 
-              <div className="bg-green-50 rounded-lg p-4 text-xs text-green-800 max-w-sm text-center">
-                <p className="font-medium mb-1">Como conectar:</p>
-                <ol className="text-left space-y-1 list-decimal list-inside">
-                  <li>Abra o WhatsApp no seu celular</li>
-                  <li>Toque em &quot;Mais opções&quot; (⋮) → Dispositivos conectados</li>
-                  <li>Toque em &quot;Conectar um dispositivo&quot;</li>
-                  <li>Escaneie o QR Code acima</li>
-                </ol>
-              </div>
+              {/* ── Pairing Code mode ── */}
+              {modoConexao === 'pairing' && (
+                <>
+                  {/* Aviso mobile */}
+                  {mobile && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-xs text-blue-800 max-w-sm w-full text-left">
+                      <p className="font-semibold mb-1">📱 Conexão pelo celular</p>
+                      <p>
+                        Você pode conectar sem precisar escanear QR Code. Basta digitar o código
+                        abaixo diretamente no seu WhatsApp.
+                      </p>
+                    </div>
+                  )}
 
-              <div className="flex items-center gap-3 mt-6">
-                <button
-                  onClick={handleRecarregarQR}
-                  disabled={carregando}
-                  className="btn-secundario text-xs"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${carregando ? 'animate-spin' : ''}`} />
-                  Recarregar QR
-                </button>
-                <span className="text-[10px] text-gray-400 flex items-center gap-1">
-                  <Wifi className="w-3 h-3" />
-                  Verificando conexão automaticamente...
-                </span>
-              </div>
+                  {/* Input de número */}
+                  {!pairingCode && (
+                    <div className="flex flex-col items-center gap-3 w-full max-w-sm">
+                      <div className="w-full">
+                        <label className="block text-xs font-medium text-gray-700 mb-1">
+                          Seu número WhatsApp
+                        </label>
+                        <input
+                          type="tel"
+                          value={numero}
+                          onChange={(e) => setNumero(e.target.value)}
+                          placeholder="5511999999999"
+                          className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                          onKeyDown={(e) => e.key === 'Enter' && handleSolicitarPairingCode()}
+                        />
+                        <p className="text-[10px] text-gray-400 mt-1">
+                          Código do país + DDD + número (sem espaços ou traços)
+                        </p>
+                      </div>
+                      <button
+                        onClick={handleSolicitarPairingCode}
+                        disabled={carregando || numero.replace(/\D/g, '').length < 10}
+                        className="btn-primario text-sm w-full disabled:opacity-50"
+                      >
+                        {carregando ? (
+                          <Loader2 className="w-4 h-4 animate-spin mr-2 inline" />
+                        ) : (
+                          <Hash className="w-4 h-4 mr-2 inline" />
+                        )}
+                        Gerar código
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Código gerado */}
+                  {pairingCode && (
+                    <div className="flex flex-col items-center gap-4 w-full max-w-sm">
+                      <div className="bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl px-8 py-5 flex flex-col items-center gap-3 w-full">
+                        <p className="text-xs text-gray-500 font-medium uppercase tracking-wide">
+                          Código de pareamento
+                        </p>
+                        <p className="text-4xl font-mono font-bold text-gray-900 tracking-[0.15em]">
+                          {formatarPairingCode(pairingCode)}
+                        </p>
+                        <button
+                          onClick={handleCopiarCodigo}
+                          className="flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-700"
+                        >
+                          {copiado ? (
+                            <><Check className="w-3.5 h-3.5 text-green-500" /> Copiado!</>
+                          ) : (
+                            <><Copy className="w-3.5 h-3.5" /> Copiar código</>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="bg-green-50 rounded-lg p-4 text-xs text-green-800 w-full">
+                        <p className="font-medium mb-2">Como usar o código:</p>
+                        <ol className="text-left space-y-1.5 list-decimal list-inside">
+                          <li>Abra o <strong>WhatsApp</strong> neste celular</li>
+                          <li>
+                            Vá em <strong>Configurações</strong> → <strong>Dispositivos conectados</strong>
+                          </li>
+                          <li>
+                            Toque em <strong>Conectar um dispositivo</strong>
+                          </li>
+                          <li>
+                            Toque em <strong>&quot;Conectar com número de telefone&quot;</strong>
+                          </li>
+                          <li>Digite o código acima</li>
+                        </ol>
+                      </div>
+
+                      <div className="flex items-center gap-3 w-full justify-center">
+                        <button
+                          onClick={() => { setPairingCode(null); setNumero('') }}
+                          className="btn-secundario text-xs"
+                        >
+                          Usar outro número
+                        </button>
+                        <span className="text-[10px] text-gray-400 flex items-center gap-1">
+                          <Wifi className="w-3 h-3" />
+                          Aguardando conexão...
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           </div>
         )}
@@ -368,7 +583,6 @@ export default function PaginaWhatsApp() {
               </div>
             </div>
 
-            {/* Próximo passo */}
             <div className="card bg-brand-50 border-brand-200">
               <div className="card-body flex items-center justify-between py-5 px-6">
                 <div>
@@ -387,7 +601,6 @@ export default function PaginaWhatsApp() {
               </div>
             </div>
 
-            {/* Ações */}
             <div className="flex items-center gap-3">
               <button onClick={verificarStatus} className="btn-secundario text-xs">
                 <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
@@ -409,3 +622,4 @@ export default function PaginaWhatsApp() {
     </div>
   )
 }
+

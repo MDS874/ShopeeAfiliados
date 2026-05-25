@@ -15,7 +15,14 @@ class RegistroUsuario(BaseModel):
     """Input para criação de novo usuário (cadastro free)."""
     nome: str = Field(min_length=2, max_length=150)
     email: EmailStr
+    telefone: str = Field(min_length=8, max_length=20, description="Telefone/WhatsApp")
     senha: str = Field(min_length=8, max_length=128, description="Mínimo 8 caracteres")
+
+
+class VerificacaoUsuario(BaseModel):
+    """Input para verificar código de 6 dígitos."""
+    email: EmailStr
+    codigo: str = Field(min_length=6, max_length=6)
 
 
 class LoginUsuario(BaseModel):
@@ -45,6 +52,7 @@ class PlanoResumido(BaseModel):
     marketplaces_permitidos: list[str]
     max_publicacoes_dia: int
     duracao_trial_dias: int
+    nivel_monitoramento: int = 1
 
 
 class PlanoCompleto(PlanoResumido):

@@ -79,6 +79,8 @@ class Configuracoes(BaseSettings):
     scraper_api_key: str = ""
     # ── Evolution API ─────────────────────────────────────
     evolution_api_base_url: str = "http://localhost:8080"
+    # Chave global da Evolution API (AUTHENTICATION_API_KEY do container)
+    evolution_api_key: str = "changeme_evolution_global_key"
     docker_network: str = "afiliadoia_rede"
 
     # ── E-mail ────────────────────────────────────────────

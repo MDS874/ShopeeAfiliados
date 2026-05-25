@@ -8,14 +8,22 @@ automaticamente (busca de mensagens com links de produtos).
 O campo `ultimo_msg_timestamp` é o checkpoint: o worker só processa
 mensagens com timestamp > este valor para evitar reprocessamento.
 """
+import enum
 import uuid
 from typing import Optional
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, String, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, Enum, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.modelos.base import Base, ModeloBase, MixinIsolamentoUsuario
+
+
+class VisibilidadeMonitoramento(str, enum.Enum):
+    """Visibilidade das capturas de um grupo monitorado."""
+    GLOBAL = "global"      # Admin master: visível para todos os usuários
+    RUBY = "ruby"          # Level 2: visível para todos os usuários com acesso
+    DIAMANTE = "diamante"  # Level 3: visível somente para o próprio usuário
 
 
 class GrupoMonitoradoAuto(Base, ModeloBase, MixinIsolamentoUsuario):
@@ -65,4 +73,16 @@ class GrupoMonitoradoAuto(Base, ModeloBase, MixinIsolamentoUsuario):
             "Unix timestamp da última mensagem processada. "
             "O worker busca apenas mensagens com timestamp > este valor."
         ),
+    )
+
+    visibilidade: Mapped[VisibilidadeMonitoramento] = mapped_column(
+        Enum(
+            VisibilidadeMonitoramento,
+            name="visibilidade_monitoramento_enum",
+            values_callable=lambda obj: [e.value for e in obj],
+            create_type=False,
+        ),
+        nullable=False,
+        default=VisibilidadeMonitoramento.RUBY,
+        comment="Visibilidade das capturas: global=todos, ruby=usuarios com acesso, diamante=somente dono",
     )

@@ -4,7 +4,7 @@ Responsabilidade: Endpoints REST para gerenciamento de produtos Shopee,
 campanhas de envio e monitoramento de grupos.
 """
 import uuid
-from datetime import datetime, time
+from datetime import datetime, time, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -22,6 +22,8 @@ from app.modelos.produto_shopee import (
     MensagemMonitorada,
     OrigemProduto,
     ProdutoShopee,
+    SendQueue,
+    StatusFilaEnvio,
     StatusGrupo,
     StatusProduto,
     AnaliseProdutoPersona,
@@ -116,6 +118,12 @@ class CampanhaResposta(BaseModel):
     max_envios_por_dia: int
     ativo: bool
     total_grupos: int = 0
+    # ── Métricas calculadas ──
+    total_membros: int = 0
+    total_enviados: int = 0
+    total_pendentes: int = 0
+    total_falhas: int = 0
+    enviados_hoje: int = 0
 
     model_config = {"from_attributes": True}
 
@@ -165,6 +173,11 @@ class AtividadeResposta(BaseModel):
     total_mensagens: int
     mensagens_com_shopee: int
     produtos_clonados: int
+
+
+class EnviarManualRequisicao(BaseModel):
+    """Body para envio manual de produto — escolha explícita de campanha, sem análise IA."""
+    campanha_id: uuid.UUID = Field(..., description="ID da campanha para a qual enviar o produto")
 
 
 # ── Endpoints Produtos ────────────────────────────────────────────────────────
@@ -566,6 +579,21 @@ async def enviar_produto_para_grupo(
     if not produto:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Produto não encontrado")
 
+    # Bloquear envio de oferta expirada (> 48h desde a coleta)
+    from datetime import timedelta
+    if produto.status == StatusProduto.EXPIRADO or (
+        produto.buscado_em and
+        datetime.now(timezone.utc) > produto.buscado_em + timedelta(hours=48)
+    ):
+        # Garantir que o status esteja atualizado
+        if produto.status != StatusProduto.EXPIRADO:
+            produto.status = StatusProduto.EXPIRADO
+            await sessao.commit()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Esta oferta expirou (coleta > 48h). Use 'Coletar novamente' para atualizar os dados antes de enviar.",
+        )
+
     # Se forçar reenvio, limpar histórico deste produto
     if forcar_reenvio:
         from sqlalchemy import delete as sql_delete
@@ -672,6 +700,130 @@ async def enviar_produto_para_grupo(
     })
 
 
+@roteador.post(
+    "/produtos/{produto_id}/enviar-manual",
+    response_model=RespostaBase[dict],
+    summary="Enviar produto manualmente para campanha específica (sem análise IA)",
+)
+async def enviar_produto_manual(
+    produto_id: uuid.UUID,
+    body: EnviarManualRequisicao,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """
+    Enfileira um produto para envio imediato na campanha escolhida pelo usuário,
+    sem qualquer análise de IA. A decisão do usuário é soberana.
+
+    Cria também um registro em `analises_envio_manual` para o job diário
+    de análise retroativa poder identificar por que o produto não foi enviado
+    automaticamente e gerar sugestões de melhoria da persona.
+    """
+    from app.modelos.produto_shopee import SendQueue, StatusFilaEnvio, OrigemMatch, AnaliseEnvioManual
+    from datetime import timezone
+
+    # ── 1. Validar produto ────────────────────────────────────────────────
+    res_produto = await sessao.execute(
+        select(ProdutoShopee).where(ProdutoShopee.id == produto_id)
+    )
+    produto = res_produto.scalar_one_or_none()
+    if not produto:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Produto não encontrado")
+
+    # ── 2. Validar campanha (deve pertencer ao usuário e estar ativa) ─────
+    res_campanha = await sessao.execute(
+        select(GrupoCampanha).where(
+            GrupoCampanha.id == body.campanha_id,
+            GrupoCampanha.usuario_id == usuario.id,
+            GrupoCampanha.ativo == True,  # noqa: E712
+        )
+    )
+    campanha = res_campanha.scalar_one_or_none()
+    if not campanha:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Campanha não encontrada ou inativa",
+        )
+
+    # ── 3. Verificar se há grupos WhatsApp cadastrados ────────────────────
+    res_grupos = await sessao.execute(
+        select(GrupoWhatsAppCampanha).where(
+            GrupoWhatsAppCampanha.campanha_id == campanha.id,
+        )
+    )
+    grupos = res_grupos.scalars().all()
+    if not grupos:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Esta campanha não possui grupos WhatsApp cadastrados",
+        )
+
+    # ── 4. Evitar duplicata na fila ───────────────────────────────────────
+    res_fila = await sessao.execute(
+        select(SendQueue).where(
+            SendQueue.campaign_id == campanha.id,
+            SendQueue.product_id == produto_id,
+            SendQueue.status.in_([
+                StatusFilaEnvio.PENDING,
+                StatusFilaEnvio.GENERATING,
+                StatusFilaEnvio.READY,
+                StatusFilaEnvio.SENDING,
+            ]),
+        )
+    )
+    item_existente = res_fila.scalar_one_or_none()
+    if item_existente:
+        return RespostaBase.sucesso({
+            "mensagem": "Produto já está na fila de envio para esta campanha",
+            "item_id": item_existente.id,
+            "ja_enfileirado": True,
+        })
+
+    # ── 5. Inserir na fila com alta prioridade (10) ───────────────────────
+    agora = datetime.now(timezone.utc)
+    item_fila = SendQueue(
+        campaign_id=campanha.id,
+        user_id=usuario.id,
+        product_id=produto_id,
+        persona_id=campanha.persona_id,
+        origin=OrigemMatch.MANUAL,
+        status=StatusFilaEnvio.PENDING,
+        scheduled_after=agora,
+        prioridade_envio=10,  # Prioridade máxima — decisão do usuário
+    )
+    sessao.add(item_fila)
+    await sessao.flush()  # Gera item_fila.id antes de criar a análise
+
+    # ── 6. Criar registro base para análise diária retroativa ─────────────
+    analise = AnaliseEnvioManual(
+        send_queue_id=item_fila.id,
+        produto_id=produto_id,
+        persona_id=campanha.persona_id,
+        usuario_id=usuario.id,
+        comissao_produto=produto.percentual_comissao,
+        relatorio_gerado=False,
+    )
+    sessao.add(analise)
+
+    await sessao.commit()
+
+    logger.info(
+        f"Envio manual: produto {produto_id} enfileirado para campanha {campanha.id} "
+        f"por usuário {usuario.id} (item_fila={item_fila.id})",
+        extra={
+            "produto_id": str(produto_id),
+            "campanha_id": str(campanha.id),
+            "item_id": item_fila.id,
+        },
+    )
+
+    return RespostaBase.sucesso({
+        "mensagem": f"Produto adicionado à fila de envio para '{campanha.nome}'",
+        "item_id": item_fila.id,
+        "ja_enfileirado": False,
+    })
+
+
 class AtualizarStatusRequisicao(BaseModel):
     status: StatusProduto
 
@@ -703,6 +855,72 @@ async def atualizar_status_produto(
     return RespostaBase.sucesso(ProdutoShopeeResposta.model_validate(produto))
 
 
+@roteador.post(
+    "/produtos/{produto_id}/coletar-novamente",
+    response_model=RespostaBase[ProdutoShopeeResposta],
+    summary="Re-coletar produto expirado com dados atualizados da Shopee",
+)
+async def coletar_novamente(
+    produto_id: uuid.UUID,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """
+    Busca dados atualizados do produto na API Shopee e redefine buscado_em + status PENDENTE.
+    Disponível apenas para produtos com status expirado ou com coleta > 48h.
+    """
+    from datetime import timedelta
+    from app.modulos.scraper.shopee import buscar_produto_por_item_id
+
+    res = await sessao.execute(select(ProdutoShopee).where(ProdutoShopee.id == produto_id))
+    produto = res.scalar_one_or_none()
+    if not produto:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Produto não encontrado")
+
+    agora = datetime.now(timezone.utc)
+    limite = agora - timedelta(hours=48)
+    if produto.status != StatusProduto.EXPIRADO and (not produto.buscado_em or produto.buscado_em > limite):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Produto ainda válido — coleta com menos de 48h.",
+        )
+
+    # Tentar re-buscar na Shopee
+    node = None
+    try:
+        node = await buscar_produto_por_item_id(produto.shopee_product_id, "")
+    except Exception as exc_api:
+        logger.warning("coletar_novamente: API Shopee falhou para %s: %s", produto.shopee_product_id, exc_api)
+
+    if node:
+        produto.nome = node.get("nome", produto.nome)
+        produto.preco_com_desconto = node.get("preco_com_desconto", produto.preco_com_desconto)
+        produto.preco_original = node.get("preco_original", produto.preco_original)
+        produto.percentual_desconto = node.get("percentual_desconto", produto.percentual_desconto)
+        produto.percentual_comissao = node.get("percentual_comissao", produto.percentual_comissao)
+        produto.valor_comissao = node.get("valor_comissao", produto.valor_comissao)
+        produto.link_afiliado = node.get("link_afiliado") or produto.link_afiliado
+        produto.avaliacao = node.get("avaliacao", produto.avaliacao)
+        produto.quantidade_vendida = node.get("quantidade_vendida", produto.quantidade_vendida)
+        produto.expira_em = node.get("expira_em", produto.expira_em)
+        produto.url_imagem = node.get("url_imagem") or produto.url_imagem
+
+    produto.buscado_em = agora
+    produto.status = StatusProduto.PENDENTE
+
+    await sessao.commit()
+    await sessao.refresh(produto)
+
+    # Disparar nova análise de IA
+    try:
+        from app.workers.ai.tasks import tarefa_analisar_produto_shopee
+        tarefa_analisar_produto_shopee.delay(str(produto_id))
+    except Exception as exc_task:
+        logger.warning("coletar_novamente: falha ao enfileirar análise: %s", exc_task)
+
+    return RespostaBase.sucesso(ProdutoShopeeResposta.model_validate(produto))
+
+
 # ── Endpoints Campanhas ──────────────────────────────────────────────────────
 
 @roteador.get(
@@ -714,7 +932,7 @@ async def listar_campanhas(
     sessao: Annotated[AsyncSession, Depends(obter_sessao)],
     usuario=Depends(obter_usuario_atual),
 ):
-    """Lista todas as campanhas de envio do usuário."""
+    """Lista todas as campanhas de envio do usuário com métricas de envio."""
     resultado = await sessao.execute(
         select(GrupoCampanha)
         .options(selectinload(GrupoCampanha.grupos))
@@ -723,13 +941,178 @@ async def listar_campanhas(
     )
     campanhas = resultado.scalars().all()
 
+    if not campanhas:
+        return RespostaBase.sucesso([])
+
+    campanha_ids = [c.id for c in campanhas]
+    hoje_inicio = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    # ── Contagens de SendQueue por campanha e status ──
+    res_counts = await sessao.execute(
+        select(
+            SendQueue.campaign_id,
+            SendQueue.status,
+            func.count(SendQueue.id).label("total"),
+        )
+        .where(
+            SendQueue.campaign_id.in_(campanha_ids),
+            SendQueue.user_id == usuario.id,
+        )
+        .group_by(SendQueue.campaign_id, SendQueue.status)
+    )
+    # {campaign_id: {status: count}}
+    counts_map: dict = {}
+    for row in res_counts.all():
+        cid = row[0]
+        st = row[1]
+        tot = row[2]
+        counts_map.setdefault(cid, {})[st] = tot
+
+    # ── Enviados hoje por campanha ──
+    res_hoje = await sessao.execute(
+        select(
+            SendQueue.campaign_id,
+            func.count(SendQueue.id).label("total"),
+        )
+        .where(
+            SendQueue.campaign_id.in_(campanha_ids),
+            SendQueue.user_id == usuario.id,
+            SendQueue.status == StatusFilaEnvio.SENT,
+            SendQueue.sent_at >= hoje_inicio,
+        )
+        .group_by(SendQueue.campaign_id)
+    )
+    hoje_map: dict = {row[0]: row[1] for row in res_hoje.all()}
+
+    # ── Total de membros por campanha ──
+    res_membros = await sessao.execute(
+        select(
+            GrupoWhatsAppCampanha.campanha_id,
+            func.coalesce(func.sum(GrupoWhatsAppCampanha.total_membros), 0).label("membros"),
+        )
+        .where(GrupoWhatsAppCampanha.campanha_id.in_(campanha_ids))
+        .group_by(GrupoWhatsAppCampanha.campanha_id)
+    )
+    membros_map: dict = {row[0]: int(row[1]) for row in res_membros.all()}
+
+    _PENDING_STATUSES = {
+        StatusFilaEnvio.PENDING, StatusFilaEnvio.GENERATING,
+        StatusFilaEnvio.READY, StatusFilaEnvio.SENDING,
+    }
+
     itens = []
     for c in campanhas:
         resposta = CampanhaResposta.model_validate(c)
         resposta.total_grupos = len(c.grupos)
+        cmap = counts_map.get(c.id, {})
+        resposta.total_enviados = cmap.get(StatusFilaEnvio.SENT, 0)
+        resposta.total_falhas = cmap.get(StatusFilaEnvio.FAILED, 0)
+        resposta.total_pendentes = sum(cmap.get(s, 0) for s in _PENDING_STATUSES)
+        resposta.enviados_hoje = hoje_map.get(c.id, 0)
+        resposta.total_membros = membros_map.get(c.id, 0)
         itens.append(resposta)
 
     return RespostaBase.sucesso(itens)
+
+
+# ── Métricas globais do usuário para a tela de campanhas ─────────────────────
+
+def _info_nivel_warming(dias_ativo: int) -> tuple[str, int, int, int]:
+    """
+    Retorna (nivel_nome, nivel_numero 1-5, proximo_nivel_em_dias, proximo_nivel_limite).
+    proximo_nivel_em_dias=0 e proximo_nivel_limite=0 quando já está no nível máximo.
+    """
+    if dias_ativo <= 7:
+        return "Semana 1 — Número novo", 1, max(0, 8 - dias_ativo), 50
+    elif dias_ativo <= 14:
+        return "Semana 2 — Aquecimento inicial", 2, max(0, 15 - dias_ativo), 100
+    elif dias_ativo <= 21:
+        return "Semana 3 — Operação normal", 3, max(0, 22 - dias_ativo), 200
+    elif dias_ativo <= 30:
+        return "Semana 4 — Número estabelecido", 4, max(0, 31 - dias_ativo), 500
+    else:
+        return "Mês 2+ — Número aquecido", 5, 0, 0
+
+
+class MetricasCampanhasResposta(BaseModel):
+    """Limites e totais globais do usuário relevantes para campanhas."""
+    limite_plano: int           # max_publicacoes_dia do plano (-1 = ilimitado)
+    limite_warming: int         # limite anti-ban baseado na idade do número
+    dias_ativo_whatsapp: int    # dias desde criação da instância WhatsApp
+    enviados_hoje_total: int    # total de SendQueue SENT hoje (todos usuário)
+    total_enviados_geral: int   # total histórico de SendQueue SENT
+    # Nível de cadenciamento
+    nivel_warming_nome: str     # ex: "Semana 2 — Aquecimento inicial"
+    nivel_warming_numero: int   # 1 a 5
+    proximo_nivel_em_dias: int  # 0 se já no máximo
+    proximo_nivel_limite: int   # limite do próximo nível (0 se já no máximo)
+
+
+@roteador.get(
+    "/campanhas/metricas",
+    response_model=RespostaBase[MetricasCampanhasResposta],
+    summary="Métricas globais de campanhas do usuário",
+)
+async def metricas_campanhas(
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """Retorna limites e totais globais para exibição na tela de campanhas."""
+    from app.modelos.instancia_whatsapp import InstanciaWhatsapp
+    from app.workers.whatsapp.tasks import _calcular_limite_diario_warming
+
+    hoje_inicio = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    # Instância WhatsApp para calcular warming
+    instancia = await sessao.scalar(
+        select(InstanciaWhatsapp).where(InstanciaWhatsapp.usuario_id == usuario.id)
+    )
+    if instancia:
+        dias_ativo = max(1, (datetime.now(timezone.utc) - instancia.criado_em).days)
+        # Override manual do admin tem precedência sobre o cálculo automático
+        dias_warming = (
+            instancia.warming_override_dias
+            if instancia.warming_override_dias is not None
+            else dias_ativo
+        )
+    else:
+        dias_ativo = 0
+        dias_warming = 0
+
+    limite_warming = _calcular_limite_diario_warming(dias_warming) if dias_warming > 0 else 20
+
+    # Enviados hoje (todos as campanhas do usuário)
+    enviados_hoje_total = await sessao.scalar(
+        select(func.count(SendQueue.id)).where(
+            SendQueue.user_id == usuario.id,
+            SendQueue.status == StatusFilaEnvio.SENT,
+            SendQueue.sent_at >= hoje_inicio,
+        )
+    ) or 0
+
+    # Total histórico enviado
+    total_enviados_geral = await sessao.scalar(
+        select(func.count(SendQueue.id)).where(
+            SendQueue.user_id == usuario.id,
+            SendQueue.status == StatusFilaEnvio.SENT,
+        )
+    ) or 0
+
+    limite_plano = usuario.plano.max_publicacoes_dia if usuario.plano else -1
+
+    nivel_nome, nivel_num, prox_dias, prox_limite = _info_nivel_warming(dias_warming)
+
+    return RespostaBase.sucesso(MetricasCampanhasResposta(
+        limite_plano=limite_plano,
+        limite_warming=limite_warming,
+        dias_ativo_whatsapp=dias_ativo,
+        enviados_hoje_total=enviados_hoje_total,
+        total_enviados_geral=total_enviados_geral,
+        nivel_warming_nome=nivel_nome,
+        nivel_warming_numero=nivel_num,
+        proximo_nivel_em_dias=prox_dias,
+        proximo_nivel_limite=prox_limite,
+    ))
 
 
 @roteador.post(
@@ -1130,6 +1513,7 @@ async def listar_produtos_capturados(
     categorias: Optional[str] = Query(None, description="Categorias separadas por vírgula"),
     comissao_min_pct: Optional[float] = Query(None, ge=0),
     comissao_min_brl: Optional[float] = Query(None, ge=0),
+    horas: Optional[int] = Query(72, ge=1, le=720, description="Apenas capturas das últimas N horas"),
     pagina: int = Query(1, ge=1),
     por_pagina: int = Query(20, ge=1, le=100),
 ):
@@ -1166,6 +1550,11 @@ async def listar_produtos_capturados(
             ProdutoShopee.preco_com_desconto * ProdutoShopee.percentual_comissao / 100.0,
         )
         subq = subq.where(comissao_brl_expr >= comissao_min_brl)
+    if horas is not None:
+        from datetime import timedelta
+        corte = datetime.now(timezone.utc) - timedelta(hours=horas)
+        from app.modelos.produto_shopee import ProdutoClonado as _PC
+        subq = subq.where(_PC.criado_em >= corte)
 
     total = await sessao.scalar(select(func.count()).select_from(subq.subquery()))
 

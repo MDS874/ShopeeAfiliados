@@ -49,14 +49,16 @@ def _para_set_lower(valores: Iterable[str] | None) -> set[str]:
 
 
 def _tags_intersectam(tags_a: set[str], tags_b: set[str]) -> bool:
-    """True se qualquer tag de 'a' for substring de qualquer tag de 'b' (ou vice-versa).
+    """True se qualquer tag de 'a' ocorrer como palavra inteira em qualquer tag de 'b'
+    (ou vice-versa), usando word-boundary (\\b).
 
-    Isso garante que tags compostas (ex: 'gadgets e tecnologia fitness') casem
-    com tags simples do produto (ex: 'fitness'), e vice-versa.
+    Evita falsos positivos como 'casa' batendo em 'casaco'.
+    Tags compostas continuam funcionando: 'fitness' casa com 'gadgets e tecnologia fitness'.
     """
     for a in tags_a:
+        a_pattern = re.compile(r"\b" + re.escape(a) + r"\b")
         for b in tags_b:
-            if a in b or b in a:
+            if a_pattern.search(b) or re.search(r"\b" + re.escape(b) + r"\b", a):
                 return True
     return False
 
@@ -166,11 +168,15 @@ def pre_filtrar_produto_persona(
     tags_produto = _para_set_lower(getattr(produto, "tags", []) or [])
     # Substring match: 'fitness' casa com 'gadgets e tecnologia fitness', etc.
     match_internal = bool(tags_persona and tags_produto and _tags_intersectam(tags_persona, tags_produto))
-    # Fallback: alguma tag da persona (≥4 chars) aparece no nome do produto
+    # Fallback: alguma tag da persona (≥4 chars) aparece como palavra inteira no nome do produto
     # Ex.: persona tem 'academia' e o produto chama 'Roupa de Academia Treinos'
+    # Word-boundary evita 'casa' bater em 'casaco'
     if not match_internal and tags_persona:
         nome_lower = (getattr(produto, "nome", "") or "").lower()
-        match_internal = any(t in nome_lower for t in tags_persona if len(t) >= 4)
+        match_internal = any(
+            re.search(r"\b" + re.escape(t) + r"\b", nome_lower)
+            for t in tags_persona if len(t) >= 4
+        )
 
     if estrategia == "estrita":
         if categoria_ids_profile:

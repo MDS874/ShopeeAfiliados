@@ -27,6 +27,13 @@ class MarketplaceCaptura(str, enum.Enum):
     OUTRO = "outro"
 
 
+class VisibilidadeCaptura(str, enum.Enum):
+    """Visibilidade da captura, herdada do grupo de origem."""
+    GLOBAL = "global"      # Captura do admin master — visível para todos
+    RUBY = "ruby"          # Captura de usuário Ruby — visível para todos com acesso
+    DIAMANTE = "diamante"  # Captura de usuário Diamante — somente o próprio usuário
+
+
 class MensagemCapturada(Base, ModeloBase, MixinIsolamentoUsuario):
     """
     Tabela: mensagens_capturadas
@@ -109,4 +116,16 @@ class MensagemCapturada(Base, ModeloBase, MixinIsolamentoUsuario):
         default=0,
         index=True,
         comment="Unix timestamp original da mensagem no WhatsApp",
+    )
+
+    visibilidade: Mapped[VisibilidadeCaptura] = mapped_column(
+        Enum(
+            VisibilidadeCaptura,
+            name="visibilidade_monitoramento_enum",
+            values_callable=lambda obj: [e.value for e in obj],
+            create_type=False,
+        ),
+        nullable=False,
+        default=VisibilidadeCaptura.RUBY,
+        comment="Visibilidade herdada do grupo de origem",
     )

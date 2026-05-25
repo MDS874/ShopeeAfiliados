@@ -6,6 +6,7 @@ import type {
   PersonasDashboard,
   TopOfertasDashboard,
   StatusSistema,
+  PipelineDashboard,
 } from '../tipos'
 
 type Periodo = 'hoje' | '7d' | '30d' | 'custom'
@@ -39,6 +40,11 @@ export const dashboardServico = {
 
   async statusSistema(): Promise<RespostaBase<StatusSistema>> {
     const { data } = await api.get<RespostaBase<StatusSistema>>('/dashboard/status-sistema')
+    return data
+  },
+
+  async pipeline(): Promise<RespostaBase<PipelineDashboard>> {
+    const { data } = await api.get<RespostaBase<PipelineDashboard>>('/dashboard/pipeline')
     return data
   },
 }

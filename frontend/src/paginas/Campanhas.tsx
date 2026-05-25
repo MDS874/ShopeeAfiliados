@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  AlertCircle,
   Boxes,
+  CheckCircle2,
   Clock3,
   Loader2,
   Megaphone,
   Plus,
   RefreshCw,
   Send,
+  Shield,
+  TrendingUp,
   Users,
   X,
+  Zap,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -19,12 +24,14 @@ import type {
   CampanhaShopeeResposta,
   GrupoWhatsAppCampanhaResposta,
   GrupoWhatsAppEvolution,
+  MetricasCampanhasResposta,
   PersonaResposta,
 } from '../tipos'
 
 export default function PaginaCampanhas() {
   const [campanhas, setCampanhas] = useState<CampanhaShopeeResposta[]>([])
   const [personas, setPersonas] = useState<PersonaResposta[]>([])
+  const [metricas, setMetricas] = useState<MetricasCampanhasResposta | null>(null)
   const [carregandoCampanhas, setCarregandoCampanhas] = useState(true)
   const [criandoCampanha, setCriandoCampanha] = useState(false)
   const [formCampanha, setFormCampanha] = useState<CampanhaShopeeCriar>({
@@ -43,13 +50,15 @@ export default function PaginaCampanhas() {
   const carregarCampanhas = useCallback(async () => {
     setCarregandoCampanhas(true)
     try {
-      const [listaCampanhas, listaPersonas] = await Promise.all([
+      const [listaCampanhas, listaPersonas, metricsData] = await Promise.all([
         shopeeServico.listarCampanhas(),
         personasServico.listar(),
+        shopeeServico.buscarMetricasCampanhas().catch(() => null),
       ])
       const personasItens = listaPersonas.dados?.itens ?? []
       setCampanhas(listaCampanhas)
       setPersonas(personasItens)
+      setMetricas(metricsData)
       if (!formCampanha.persona_id && personasItens.length > 0) {
         setFormCampanha((old) => ({ ...old, persona_id: personasItens[0].id }))
       }
@@ -162,6 +171,94 @@ export default function PaginaCampanhas() {
         </button>
       </div>
       <div className="p-8 space-y-6">
+
+      {/* ── Painel de limites e totais globais ── */}
+      {metricas && (
+        <div className="space-y-3">
+
+          {/* Card de cadenciamento — destaque full-width */}
+          <div className="card p-4">
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-3">
+                <TrendingUp className="w-5 h-5 text-orange-500 shrink-0" />
+                <div>
+                  <p className="text-xs text-gray-500 uppercase tracking-wide font-medium">Cadenciamento anti-ban (global · todas as campanhas)</p>
+                  <p className="text-sm font-bold text-gray-900 mt-0.5">{metricas.nivel_warming_nome}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    <span className="font-semibold text-orange-600">{metricas.limite_warming} msg/dia</span>
+                    {' · '}{metricas.dias_ativo_whatsapp} dias ativo
+                    {metricas.proximo_nivel_em_dias > 0 && (
+                      <> · <span className="text-gray-400">próx. nível em {metricas.proximo_nivel_em_dias} dia{metricas.proximo_nivel_em_dias !== 1 && 's'} ({metricas.proximo_nivel_limite} msg/dia)</span></>
+                    )}
+                    {metricas.proximo_nivel_em_dias === 0 && (
+                      <> · <span className="text-green-600 font-medium">nível máximo atingido</span></>
+                    )}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {[
+                  { num: 1, label: 'S1', limit: 20 },
+                  { num: 2, label: 'S2', limit: 50 },
+                  { num: 3, label: 'S3', limit: 100 },
+                  { num: 4, label: 'S4', limit: 200 },
+                  { num: 5, label: 'M2+', limit: 500 },
+                ].map((etapa, idx, arr) => (
+                  <div key={etapa.num} className="flex items-center gap-1.5">
+                    <div className="flex flex-col items-center gap-0.5">
+                      <div
+                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold border-2 transition-colors ${
+                          metricas.nivel_warming_numero > etapa.num
+                            ? 'bg-orange-500 border-orange-500 text-white'
+                            : metricas.nivel_warming_numero === etapa.num
+                            ? 'bg-orange-100 border-orange-500 text-orange-700'
+                            : 'bg-gray-100 border-gray-200 text-gray-400'
+                        }`}
+                      >
+                        {etapa.label}
+                      </div>
+                      <span className="text-[10px] text-gray-400">{etapa.limit}</span>
+                    </div>
+                    {idx < arr.length - 1 && (
+                      <div className={`w-6 h-0.5 mb-3 ${metricas.nivel_warming_numero > etapa.num ? 'bg-orange-400' : 'bg-gray-200'}`} />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 3 cards menores */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="card p-3 flex items-center gap-3">
+              <Shield className="w-5 h-5 text-indigo-500 shrink-0" />
+              <div>
+                <p className="text-xs text-gray-500">Limite do plano</p>
+                <p className="text-sm font-bold text-gray-900">
+                  {metricas.limite_plano === -1 ? 'Ilimitado' : `${metricas.limite_plano} msg/dia`}
+                </p>
+              </div>
+            </div>
+            <div className="card p-3 flex items-center gap-3">
+              <Zap className="w-5 h-5 text-green-500 shrink-0" />
+              <div>
+                <p className="text-xs text-gray-500">Enviados hoje</p>
+                <p className="text-sm font-bold text-gray-900">{metricas.enviados_hoje_total}</p>
+                <p className="text-xs text-gray-400">todas as campanhas</p>
+              </div>
+            </div>
+            <div className="card p-3 flex items-center gap-3">
+              <Send className="w-5 h-5 text-blue-500 shrink-0" />
+              <div>
+                <p className="text-xs text-gray-500">Total histórico</p>
+                <p className="text-sm font-bold text-gray-900">{metricas.total_enviados_geral}</p>
+                <p className="text-xs text-gray-400">desde o início</p>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* ── Formulário Nova Campanha ── */}
@@ -328,6 +425,25 @@ export default function PaginaCampanhas() {
                         <Clock3 className="w-3.5 h-3.5" /> Janela:{' '}
                         {campanha.horario_inicio_envio ?? '--:--'} -{' '}
                         {campanha.horario_fim_envio ?? '--:--'}
+                      </p>
+                    </div>
+
+                    {/* Métricas de envio da campanha */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2 pt-2 border-t border-gray-100 text-xs text-gray-600">
+                      <p className="flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5 text-gray-400" /> {campanha.total_membros} membros
+                      </p>
+                      <p className="flex items-center gap-1">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-green-500" /> {campanha.total_enviados} enviados
+                      </p>
+                      <p className="flex items-center gap-1">
+                        <Clock3 className="w-3.5 h-3.5 text-yellow-500" /> {campanha.total_pendentes} pendentes
+                      </p>
+                      <p className="flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 text-red-500" /> {campanha.total_falhas} falhas
+                      </p>
+                      <p className="flex items-center gap-1">
+                        <Zap className="w-3.5 h-3.5 text-blue-500" /> {campanha.enviados_hoje} hoje
                       </p>
                     </div>
 

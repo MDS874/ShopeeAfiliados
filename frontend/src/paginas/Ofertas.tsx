@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ClipboardList,
   Clock,
+  Copy,
   ExternalLink,
   Filter,
   Loader2,
@@ -22,7 +23,9 @@ import {
 import toast from 'react-hot-toast'
 
 import { shopeeServico } from '../servicos/shopee'
+import { afiliadosServico } from '../servicos/afiliados'
 import type {
+  CampanhaShopeeResposta,
   ProdutoComAnalisesResposta,
   StatusProdutoShopee,
 } from '../tipos'
@@ -362,6 +365,11 @@ function CardOferta({
   const [enviandoGrupo, setEnviandoGrupo] = useState(false)
   const [reanalisando, setReanalisando] = useState(false)
   const [mostrandoAnalises, setMostrandoAnalises] = useState(false)
+  const [modalEnvioAberto, setModalEnvioAberto] = useState(false)
+  const [campanhas, setCampanhas] = useState<CampanhaShopeeResposta[]>([])
+  const [carregandoCampanhas, setCarregandoCampanhas] = useState(false)
+  const [campanhaSelecionada, setCampanhaSelecionada] = useState<string>('')
+  const [copiandoLink, setCopiandoLink] = useState(false)
 
   const noCatalogo = produto.status === 'aprovado'
   const diasParaExpirar = produto.expira_em
@@ -373,6 +381,26 @@ function CardOferta({
     if (expirado || atualizando) return
     const novoStatus: StatusProdutoShopee = noCatalogo ? 'rejeitado' : 'aprovado'
     await onAtualizarStatus(produto.id, novoStatus)
+  }
+
+  async function copiarLink() {
+    if (!produto.shopee_product_id) return
+    setCopiandoLink(true)
+    try {
+      const resp = await afiliadosServico.obterLinkAfiliadoShopee(produto.shopee_product_id)
+      if (!resp.dados) throw new Error('Resposta vazia')
+      await navigator.clipboard.writeText(resp.dados.link)
+      toast.success('Link copiado!')
+    } catch (e: any) {
+      const detail = e.response?.data?.detail
+      if (detail?.includes('credenciais')) {
+        toast.error('Configure suas credenciais Shopee em Configurações.')
+      } else {
+        toast.error(detail || 'Falha ao gerar link de afiliado')
+      }
+    } finally {
+      setCopiandoLink(false)
+    }
   }
 
   async function reanalisar() {
@@ -387,21 +415,38 @@ function CardOferta({
     }
   }
 
-  async function enviarParaGrupo(forcarReenvio = false) {
+  async function abrirModalEnvio() {
+    setCarregandoCampanhas(true)
+    try {
+      const lista = await shopeeServico.listarCampanhas()
+      const ativas = lista.filter((c) => c.ativo)
+      if (ativas.length === 0) {
+        toast.error('Nenhuma campanha ativa encontrada. Crie uma campanha primeiro.')
+        return
+      }
+      setCampanhas(ativas)
+      setCampanhaSelecionada(ativas[0].id)
+      setModalEnvioAberto(true)
+    } catch {
+      toast.error('Falha ao carregar campanhas')
+    } finally {
+      setCarregandoCampanhas(false)
+    }
+  }
+
+  async function confirmarEnvioManual() {
+    if (!campanhaSelecionada) return
     setEnviandoGrupo(true)
     try {
-      const resultado = await shopeeServico.enviarProdutoParaGrupo(produto.id, forcarReenvio)
-      if (resultado.analise_disparada) {
-        toast.success('Analise iniciada! Aguarde alguns segundos e tente enviar novamente.')
-      } else if (resultado.total === 0) {
-        const confirmar = window.confirm('Este produto pode ja ter sido enviado. Deseja forcar o reenvio?')
-        if (confirmar) await enviarParaGrupo(true)
-        else toast.error('Nenhum grupo recebeu a mensagem.')
+      const resultado = await shopeeServico.enviarManual(produto.id, campanhaSelecionada)
+      if (resultado.ja_enfileirado) {
+        toast.success('Produto já está na fila de envio para esta campanha!')
       } else {
-        toast.success(resultado.mensagem || 'Produto enviado para o grupo!')
+        toast.success(resultado.mensagem || 'Produto adicionado à fila de envio!')
       }
+      setModalEnvioAberto(false)
     } catch (e: any) {
-      toast.error(e.response?.data?.detail || 'Falha ao enviar produto')
+      toast.error(e.response?.data?.detail || 'Falha ao enfileirar produto')
     } finally {
       setEnviandoGrupo(false)
     }
@@ -519,11 +564,11 @@ function CardOferta({
               <BookmarkCheck className="w-4 h-4" /> No catalogo
             </button>
             <button
-              onClick={() => enviarParaGrupo(false)}
-              disabled={enviandoGrupo}
+              onClick={abrirModalEnvio}
+              disabled={enviandoGrupo || carregandoCampanhas}
               className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-blue-500/15 text-blue-700 hover:bg-blue-500/30 text-xs font-medium rounded transition-colors disabled:opacity-50"
             >
-              {enviandoGrupo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              {(enviandoGrupo || carregandoCampanhas) ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               Enviar
             </button>
           </>
@@ -534,6 +579,19 @@ function CardOferta({
             className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-brand-50 text-brand-700 hover:bg-brand-100 text-xs font-medium rounded transition-colors disabled:opacity-50"
           >
             <BookmarkPlus className="w-4 h-4" /> Adicionar ao catalogo
+          </button>
+        )}
+
+        {produto.shopee_product_id && (
+          <button
+            onClick={copiarLink}
+            disabled={copiandoLink}
+            className="p-2 hover:bg-gray-100 rounded transition-colors disabled:opacity-50"
+            title="Copiar link de afiliado"
+          >
+            {copiandoLink
+              ? <Loader2 className="w-4 h-4 text-gray-600 animate-spin" />
+              : <Copy className="w-4 h-4 text-gray-600" />}
           </button>
         )}
 
@@ -565,6 +623,66 @@ function CardOferta({
           )}
         </button>
       </div>
+
+      {/* Modal: Seleção de campanha para envio manual */}
+      {modalEnvioAberto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50"
+          onClick={() => setModalEnvioAberto(false)}
+        >
+          <div
+            className="bg-white rounded-xl shadow-2xl w-full max-w-sm flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
+              <div>
+                <h2 className="font-semibold text-gray-900 text-sm">Enviar produto</h2>
+                <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{produto.nome}</p>
+              </div>
+              <button onClick={() => setModalEnvioAberto(false)} className="p-1.5 hover:bg-gray-100 rounded-lg">
+                <X className="w-4 h-4 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-4">
+              <div>
+                <label className="label">Selecione a campanha</label>
+                <select
+                  value={campanhaSelecionada}
+                  onChange={(e) => setCampanhaSelecionada(e.target.value)}
+                  className="input"
+                >
+                  {campanhas.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome} ({c.total_grupos} grupo{c.total_grupos !== 1 ? 's' : ''})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-xs text-gray-400">
+                O produto será enviado imediatamente, sem análise de IA.
+              </p>
+            </div>
+
+            <div className="flex gap-3 px-5 pb-4">
+              <button
+                onClick={() => setModalEnvioAberto(false)}
+                className="flex-1 btn-secundario"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={confirmarEnvioManual}
+                disabled={enviandoGrupo || !campanhaSelecionada}
+                className="flex-1 btn-primario flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {enviandoGrupo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                Enviar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {mostrandoAnalises && (
         <div

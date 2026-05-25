@@ -13,6 +13,38 @@ from app.workers.celery_config import celery_app
 logger = get_task_logger("afiliadoia.workers.ai")
 
 
+# ── Mensagens amigáveis para o usuário final ──────────────────────────────────
+
+def _justificativa_amigavel(resultado_filtro) -> str:
+    """Converte o motivo técnico do pré-filtro em mensagem legível pelo usuário."""
+    motivo = resultado_filtro.motivo
+
+    if motivo == "persona_inativa":
+        return "Persona inativa — ative a persona para receber análises."
+
+    if motivo == "pre_rejected_commission":
+        comissao = resultado_filtro.comissao_produto
+        minima = resultado_filtro.min_comissao_efetiva
+        return (
+            f"Comissão do produto ({comissao:.1f}%) abaixo do mínimo exigido "
+            f"pela persona ({minima:.1f}%)."
+        )
+
+    if motivo == "pre_rejected_category":
+        match_cat = resultado_filtro.match_external_ids
+        match_tag = resultado_filtro.match_internal_tags
+        if not match_cat and not match_tag:
+            return (
+                "Produto não corresponde às categorias nem às tags de interesse desta persona."
+            )
+        if not match_cat:
+            return "Categoria do produto não está entre as categorias configuradas para esta persona."
+        return "As tags do produto não coincidem com os interesses desta persona."
+
+    # Fallback genérico para motivos desconhecidos
+    return f"Produto não enviado para análise de IA: {motivo}."
+
+
 @celery_app.task(
     bind=True,
     name="app.workers.ai.tasks.tarefa_analisar_produto_shopee",
@@ -74,6 +106,22 @@ def tarefa_analisar_produto_shopee(self, produto_id: str) -> dict:
             if not produto:
                 logger.warning(f"Produto {produto_id} não encontrado")
                 return {"status": "produto_nao_encontrado"}
+
+            # Rejeição automática por comissão em R$ insuficiente (< R$ 1,00)
+            # Esta verificação ocorre antes de qualquer outra validação
+            valor_comissao = float(produto.valor_comissao or 0.0)
+            if valor_comissao < 1.0:
+                produto.status = StatusProduto.REJEITADO
+                await sessao.commit()
+                logger.info(
+                    f"Produto {produto_id} rejeitado automaticamente: "
+                    f"comissão R$ {valor_comissao:.2f} < R$ 1,00"
+                )
+                return {
+                    "status": "rejeitado_comissao_insuficiente",
+                    "produto_id": produto_id,
+                    "valor_comissao": valor_comissao,
+                }
 
             # Carregar usuários ativos
             res_users = await sessao.execute(
@@ -140,9 +188,7 @@ def tarefa_analisar_produto_shopee(self, produto_id: str) -> dict:
 
                     if not resultado_filtro.enviar_para_ia:
                         # Registrar rejeição no AnaliseProdutoPersona
-                        justificativa = f"Pré-filtro: {resultado_filtro.motivo}"
-                        if resultado_filtro.detalhes:
-                            justificativa += f" ({resultado_filtro.detalhes})"
+                        justificativa = _justificativa_amigavel(resultado_filtro)
                         analise = AnaliseProdutoPersona(
                             produto_id=produto.id,
                             persona_id=persona.id,
@@ -289,6 +335,27 @@ def tarefa_analisar_produto_shopee(self, produto_id: str) -> dict:
                             f"Erro ao classificar produto {produto.id} com persona (grupo rep={representante.id}): {exc_ia}",
                             exc_info=True,
                         )
+                        # Garantir que nenhuma persona do grupo fique sem análise
+                        for persona in grupo:
+                            res_existente = await sessao.execute(
+                                select(AnaliseProdutoPersona).where(
+                                    AnaliseProdutoPersona.produto_id == produto.id,
+                                    AnaliseProdutoPersona.persona_id == persona.id,
+                                )
+                            )
+                            if not res_existente.scalar_one_or_none():
+                                analise = AnaliseProdutoPersona(
+                                    produto_id=produto.id,
+                                    persona_id=persona.id,
+                                    relevante=False,
+                                    pontuacao_relevancia=0.0,
+                                    justificativa="Não foi possível realizar a análise de IA neste momento. Tente reanalisar o produto.",
+                                    gerado_em=datetime.now(timezone.utc),
+                                    origin=OrigemMatch.AUTO,
+                                )
+                                sessao.add(analise)
+                                analises_criadas += 1
+                        await sessao.flush()
 
                 # ── Fallback semântico ─────────────────────────────────
                 # Roda apenas quando nenhuma persona passou no pré-filtro
@@ -458,3 +525,212 @@ def tarefa_analise_compatibilidade(self) -> dict:
     except Exception as exc:
         logger.error(f"Erro em tarefa_analise_compatibilidade: {exc}")
         raise self.retry(exc=exc)
+
+
+@celery_app.task(
+    bind=True,
+    name="app.workers.ai.tasks.tarefa_analisar_produtos_manuais",
+    max_retries=2,
+    default_retry_delay=300,
+)
+def tarefa_analisar_produtos_manuais(self) -> dict:
+    """
+    Análise diária dos produtos enviados manualmente.
+
+    Para cada item em `send_queue` com origin='manual' e status='sent' do dia anterior
+    que ainda não tenha um registro processado em `analises_envio_manual`, identifica por
+    que o produto não foi enviado automaticamente e gera sugestões de melhoria da persona.
+
+    Regra crítica: Nunca sugerir reduzir comissão mínima da persona abaixo de 3%.
+
+    Queue: queue_ai
+    Execução: 1x por dia às 04:00 (via APScheduler)
+    """
+    logger.info("Análise diária de produtos manuais iniciada")
+
+    async def _run() -> dict:
+        from datetime import date, timedelta, timezone
+        from sqlalchemy import select, and_
+        from app.nucleo.banco import FabricaSessaoAsync
+        from app.modelos.produto_shopee import (
+            SendQueue,
+            StatusFilaEnvio,
+            OrigemMatch,
+            AnaliseProdutoPersona,
+            AnaliseEnvioManual,
+        )
+        from app.modelos.persona import Persona
+
+        async with FabricaSessaoAsync() as sessao:
+            hoje = date.today()
+            ontem_inicio = datetime(hoje.year, hoje.month, hoje.day, tzinfo=timezone.utc) - timedelta(days=1)
+            ontem_fim = datetime(hoje.year, hoje.month, hoje.day, tzinfo=timezone.utc)
+
+            # Buscar itens enviados manualmente ontem
+            res_itens = await sessao.execute(
+                select(SendQueue).where(
+                    and_(
+                        SendQueue.origin == OrigemMatch.MANUAL,
+                        SendQueue.status == StatusFilaEnvio.SENT,
+                        SendQueue.sent_at >= ontem_inicio,
+                        SendQueue.sent_at < ontem_fim,
+                    )
+                )
+            )
+            itens = res_itens.scalars().all()
+
+            processados = 0
+            erros = 0
+
+            for item in itens:
+                try:
+                    # Verificar se já existe análise para este item
+                    res_existente = await sessao.execute(
+                        select(AnaliseEnvioManual).where(
+                            AnaliseEnvioManual.send_queue_id == item.id
+                        )
+                    )
+                    analise = res_existente.scalar_one_or_none()
+                    if analise is None:
+                        # Criar registro base se não existir (caso tenha sido enviado
+                        # antes da migration existir)
+                        analise = AnaliseEnvioManual(
+                            send_queue_id=item.id,
+                            produto_id=item.product_id,
+                            persona_id=item.persona_id,
+                            usuario_id=item.user_id,
+                            relatorio_gerado=False,
+                        )
+                        sessao.add(analise)
+                        await sessao.flush()
+
+                    if analise.relatorio_gerado:
+                        continue
+
+                    # Buscar persona para threshold e comissão mínima
+                    res_persona = await sessao.execute(
+                        select(Persona).where(Persona.id == item.persona_id)
+                    )
+                    persona = res_persona.scalar_one_or_none()
+
+                    # Buscar análise IA (se existir) para obter score e justificativa
+                    res_analise_ia = await sessao.execute(
+                        select(AnaliseProdutoPersona).where(
+                            and_(
+                                AnaliseProdutoPersona.produto_id == item.product_id,
+                                AnaliseProdutoPersona.persona_id == item.persona_id,
+                            )
+                        )
+                    )
+                    analise_ia = res_analise_ia.scalar_one_or_none()
+
+                    # Determinar motivo da não-automação
+                    motivo = "sem_analise"
+                    if analise_ia is not None:
+                        if analise_ia.relevante:
+                            motivo = "enviado_auto"  # Produto também foi aprovado auto — OK
+                        else:
+                            motivo = "rejeitado_ia"
+
+                    # Preencher campos da análise
+                    analise.motivo_nao_automatico = motivo
+                    analise.analisado_em = datetime.now(timezone.utc)
+
+                    if persona:
+                        analise.comissao_minima_persona = getattr(persona, "comissao_minima", None)
+                        analise.threshold_pre_filtro = getattr(persona, "pre_filter_threshold", None)
+
+                    if analise_ia:
+                        analise.score_pre_filtro = float(analise_ia.pontuacao_relevancia) if analise_ia.pontuacao_relevancia else None
+
+                    # Gerar sugestões de melhoria (regra de negócio inline)
+                    sugestoes = _gerar_sugestoes(
+                        motivo=motivo,
+                        analise_ia=analise_ia,
+                        persona=persona,
+                    )
+                    analise.sugestoes = sugestoes
+                    analise.relatorio_gerado = True
+
+                    processados += 1
+
+                except Exception as e:
+                    logger.error(f"Erro ao processar item {item.id}: {e}")
+                    erros += 1
+
+            await sessao.commit()
+
+            logger.info(
+                f"Análise diária de produtos manuais: {processados} processados, {erros} erros"
+            )
+            return {"status": "ok", "processados": processados, "erros": erros}
+
+    try:
+        return asyncio.run(_run())
+    except Exception as exc:
+        logger.error(f"Erro em tarefa_analisar_produtos_manuais: {exc}")
+        raise self.retry(exc=exc)
+
+
+def _gerar_sugestoes(
+    motivo: str,
+    analise_ia,
+    persona,
+) -> list[dict]:
+    """
+    Gera lista de sugestões de melhoria para a persona com base no motivo da rejeição.
+
+    REGRA CRÍTICA: Nunca sugerir reduzir comissão mínima abaixo de 3%.
+    """
+    sugestoes = []
+
+    if motivo == "enviado_auto":
+        # Produto já foi aprovado automaticamente — nenhuma sugestão necessária
+        return []
+
+    if motivo == "rejeitado_ia" and analise_ia is not None:
+        justificativa = analise_ia.justificativa or ""
+
+        sugestoes.append({
+            "tipo": "revisar_persona",
+            "campo_afetado": "categorias_interesse",
+            "descricao": (
+                "Produto foi rejeitado pela IA. Considere revisar as categorias de interesse "
+                "ou tags da persona para incluir este tipo de produto."
+            ),
+            "valor_sugerido": None,
+            "justificativa_ia": justificativa[:500] if justificativa else None,
+        })
+
+        # Sugerir ajuste de threshold apenas se score estava próximo do limite
+        if analise_ia.pontuacao_relevancia is not None and persona is not None:
+            score = float(analise_ia.pontuacao_relevancia)
+            threshold = getattr(persona, "pre_filter_threshold", 0.45) or 0.45
+            if score >= threshold * 0.8:  # Estava dentro de 20% do threshold
+                novo_threshold = round(max(0.10, threshold - 0.05), 2)
+                sugestoes.append({
+                    "tipo": "ajustar_threshold",
+                    "campo_afetado": "pre_filter_threshold",
+                    "descricao": (
+                        f"O score do produto ({score:.2f}) foi próximo ao threshold "
+                        f"({threshold:.2f}). Reduzir ligeiramente o threshold pode "
+                        "incluir produtos similares."
+                    ),
+                    "valor_sugerido": novo_threshold,
+                })
+
+    if motivo == "sem_analise":
+        sugestoes.append({
+            "tipo": "adicionar_categoria",
+            "campo_afetado": "categorias_interesse",
+            "descricao": (
+                "Produto não passou pelo pré-filtro automático. Considere adicionar "
+                "a categoria ou tags deste produto à persona."
+            ),
+            "valor_sugerido": None,
+        })
+
+    # Nunca sugerir reduzir comissão mínima abaixo de 3%
+    # (Esta função não toca em comissão mínima — regra garantida por design)
+
+    return sugestoes

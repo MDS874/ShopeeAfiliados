@@ -71,11 +71,15 @@ const navegacao: NavEntry[] = [
     ],
   },
   { href: '/cobranca', label: 'Planos', icone: CreditCard },
+  { href: '/configuracoes', label: 'Configurações', icone: Settings },
 ]
 
 const navegacaoAdmin = [
   { href: '/admin/dashboard', label: 'Gerencial', icone: BarChart3 },
   { href: '/admin/usuarios', label: 'Usuários', icone: Users },
+  { href: '/admin/sessoes-whatsapp', label: 'Sessões WhatsApp', icone: Smartphone },
+  { href: '/admin/whatsapp', label: 'WhatsApp Master', icone: QrCode },
+  { href: '/admin/monitoramento', label: 'Monitoramento Master', icone: Radio },
   { href: '/admin/config', label: 'Configurações', icone: Settings },
 ]
 

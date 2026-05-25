@@ -64,6 +64,13 @@ def disparar_processar_capturas_shopee() -> None:
     logger.info("Job: processamento de capturas Shopee enfileirado (WorkerShopee)")
 
 
+def disparar_expirar_ofertas() -> None:
+    """Expira produtos Shopee com coleta > 48h → queue_shopee."""
+    from app.workers.shopee.tasks import tarefa_expirar_ofertas
+    tarefa_expirar_ofertas.delay()
+    logger.info("Job: expiração de ofertas enfileirada (WorkerShopee)")
+
+
 # ────────────────────────────────────────────────────────────────────────────────
 # WORKERS IA — Análise com Gemini
 # ────────────────────────────────────────────────────────────────────────────────
@@ -125,6 +132,13 @@ def disparar_calcular_persona_health() -> None:
     logger.info("Job: cálculo de persona health enfileirado (WorkerGeral)")
 
 
+def disparar_analise_produtos_manuais() -> None:
+    """Análise diária retroativa de produtos enviados manualmente → queue_ai."""
+    from app.workers.ai.tasks import tarefa_analisar_produtos_manuais
+    tarefa_analisar_produtos_manuais.delay()
+    logger.info("Job: análise diária de produtos manuais enfileirada (WorkerIA)")
+
+
 # ────────────────────────────────────────────────────────────────────────────────
 # SCHEDULER PRINCIPAL
 # ────────────────────────────────────────────────────────────────────────────────
@@ -154,6 +168,16 @@ def iniciar_agendador() -> None:
         name="[Shopee Worker] Processar Capturas Shopee",
         replace_existing=True,
         misfire_grace_time=120,
+        max_instances=1,
+    )
+
+    scheduler.add_job(
+        disparar_expirar_ofertas,
+        trigger=IntervalTrigger(minutes=30),
+        id="expirar_ofertas",
+        name="[Shopee Worker] Expirar Ofertas > 48h",
+        replace_existing=True,
+        misfire_grace_time=300,
         max_instances=1,
     )
 
@@ -230,6 +254,15 @@ def iniciar_agendador() -> None:
         name="[Geral Worker] Cálculo Persona Health Score",
         replace_existing=True,
         misfire_grace_time=600,
+    )
+
+    scheduler.add_job(
+        disparar_analise_produtos_manuais,
+        trigger=CronTrigger(hour=4, minute=0, timezone="America/Sao_Paulo"),
+        id="analise_produtos_manuais",
+        name="[AI Worker] Análise diária produtos enviados manualmente",
+        replace_existing=True,
+        misfire_grace_time=1800,
     )
 
     # ═══════════════════════════════════════════════════════════════════════

@@ -73,6 +73,18 @@ class InstanciaWhatsapp(Base, ModeloBase, MixinIsolamentoUsuario):
         comment="Token UUID v4 de autenticação da Evolution API",
     )
 
+    is_master: Mapped[bool] = mapped_column(
+        default=False,
+        nullable=False,
+        comment="True = instância master do admin para monitoramento global",
+    )
+
+    warming_override_dias: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Override manual do nível de warming (em dias equivalentes). Quando definido pelo admin, substitui o cálculo automático baseado na data de criação.",
+    )
+
     status: Mapped[StatusInstancia] = mapped_column(
         Enum(StatusInstancia, name="status_instancia", values_callable=lambda obj: [e.value for e in obj]),
         nullable=False,

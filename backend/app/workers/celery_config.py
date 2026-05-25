@@ -60,6 +60,7 @@ celery_app.conf.task_routes = {
     "app.workers.shopee.tasks.tarefa_buscar_ofertas_shopee": {"queue": "queue_shopee"},
     "app.workers.shopee.tasks.tarefa_scraping_marketplace": {"queue": "queue_shopee"},
     "app.workers.shopee.tasks.tarefa_processar_capturas_shopee": {"queue": "queue_shopee"},
+    "app.workers.shopee.tasks.tarefa_expirar_ofertas": {"queue": "queue_shopee"},
     
     # IA (Gemini)
     "app.workers.ai.tasks.tarefa_analisar_produto_shopee": {"queue": "queue_ai"},

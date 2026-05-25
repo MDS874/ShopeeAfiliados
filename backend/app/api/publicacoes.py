@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +45,9 @@ class ProdutoResumo(BaseModel):
     percentual_desconto: Optional[float] = None
     url_imagem: Optional[str] = None
     shopee_product_id: Optional[str] = None
+    percentual_comissao: Optional[float] = None
+    valor_comissao: Optional[float] = None
+    buscado_em: Optional[datetime] = None
 
 
 class CupomResumo(BaseModel):
@@ -83,6 +86,9 @@ class EnvioResposta(BaseModel):
     generated_message: Optional[str] = None
     affiliate_url: Optional[str] = None
     error_message: Optional[str] = None
+    # Fila: prioridade e origem (para exibir posição na fila)
+    prioridade_envio: int = 5
+    origin: str = "auto"  # "auto" | "manual"
 
 
 class FiltrosCampanhaResposta(BaseModel):
@@ -218,19 +224,34 @@ async def listar_envios(
     # (aceitável pois por_pagina ≤ 100)
     offset = (pagina - 1) * por_pagina
 
+    # Detectar se é visão de fila (apenas statuses pendentes) → usar ordem do worker
+    _PENDING_STATUSES = {'pending', 'generating', 'ready', 'sending'}
+    is_fila_view = bool(status) and set(status).issubset(_PENDING_STATUSES)
+
     items_prod: list[SendQueue] = []
     items_cupom: list[ProdutoClonado] = []
 
     if incluir_produtos and total_prod > 0:
-        stmt_prod_p = (
-            stmt_prod
-            .order_by(
-                SendQueue.sent_at.desc().nullslast(),
-                SendQueue.scheduled_after.desc(),
+        if is_fila_view:
+            # Mesma ordem que o worker usa: prioridade DESC (manual primeiro),
+            # depois FIFO por scheduled_after ASC dentro da mesma prioridade
+            stmt_prod_p = (
+                stmt_prod
+                .order_by(
+                    SendQueue.prioridade_envio.desc(),
+                    SendQueue.scheduled_after.asc(),
+                )
+                .limit(offset + por_pagina)
             )
-            # Buscar mais do que o necessário para poder fazer merge
-            .limit(offset + por_pagina)
-        )
+        else:
+            stmt_prod_p = (
+                stmt_prod
+                .order_by(
+                    SendQueue.sent_at.desc().nullslast(),
+                    SendQueue.scheduled_after.desc(),
+                )
+                .limit(offset + por_pagina)
+            )
         res_prod = await sessao.execute(stmt_prod_p)
         items_prod = list(res_prod.scalars().all())
 
@@ -254,10 +275,22 @@ async def listar_envios(
         [("produto", i) for i in items_prod] +
         [("cupom", i) for i in items_cupom]
     )
-    merged.sort(
-        key=lambda x: _sort_key_prod(x[1]) if x[0] == "produto" else _sort_key_cupom(x[1]),  # type: ignore[arg-type]
-        reverse=True,
-    )
+    if is_fila_view:
+        # Ordem da fila: prioridade DESC, scheduled_after ASC
+        # Cupons ficam no final (sem prioridade definida)
+        def _sort_fila(x: tuple):
+            tipo, item = x
+            if tipo == "produto":
+                sq_item: SendQueue = item  # type: ignore[assignment]
+                return (-(sq_item.prioridade_envio or 5), sq_item.scheduled_after or sq_item.criado_em)
+            else:
+                return (0, item.criado_em)  # type: ignore[union-attr]
+        merged.sort(key=_sort_fila)
+    else:
+        merged.sort(
+            key=lambda x: _sort_key_prod(x[1]) if x[0] == "produto" else _sort_key_cupom(x[1]),  # type: ignore[arg-type]
+            reverse=True,
+        )
     paginated = merged[offset: offset + por_pagina]
 
     if not paginated:
@@ -388,6 +421,9 @@ async def listar_envios(
                         percentual_desconto=float(produto.percentual_desconto) if produto.percentual_desconto else None,
                         url_imagem=produto.url_imagem,
                         shopee_product_id=produto.shopee_product_id,
+                        percentual_comissao=float(produto.percentual_comissao) if produto.percentual_comissao else None,
+                        valor_comissao=float(produto.valor_comissao) if produto.valor_comissao else None,
+                        buscado_em=produto.buscado_em,
                     ),
                     campanha=CampanhaResumo(id=campanha.id, nome=campanha.nome),
                     grupos_receberam=grupos_receberam,
@@ -398,6 +434,8 @@ async def listar_envios(
                     generated_message=sq.generated_message,
                     affiliate_url=sq.affiliate_url,
                     error_message=sq.error_message,
+                    prioridade_envio=sq.prioridade_envio or 5,
+                    origin=sq.origin.value if sq.origin else "auto",
                 )
             )
         else:
@@ -488,3 +526,56 @@ async def listar_campanhas_filtro(
         )
 
     return RespostaBase.sucesso(resultado)
+
+
+@roteador.post(
+    "/publicacoes/{id}/retentar",
+    response_model=RespostaBase[dict],
+    summary="Retentar envio com falha",
+    tags=["Publicações"],
+)
+async def retentar_envio(
+    id: int,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+    tipo: str = Query("produto", description="Tipo do item: produto | cupom"),
+):
+    """
+    Recoloca um item com status 'failed' de volta para 'pending',
+    permitindo que o worker tente reenviá-lo.
+    """
+    if tipo == "cupom":
+        res = await sessao.execute(
+            select(ProdutoClonado).where(
+                ProdutoClonado.id == id,
+                ProdutoClonado.usuario_id == usuario.id,
+                ProdutoClonado.nome_produto == "CUPOM",
+            )
+        )
+        pc = res.scalar_one_or_none()
+        if not pc:
+            raise HTTPException(status_code=404, detail="Cupom não encontrado")
+        if pc.status_conversao != StatusConversao.ERRO:
+            raise HTTPException(status_code=400, detail="Este item não está com falha")
+        pc.status_conversao = StatusConversao.PENDENTE
+        pc.erro_conversao = None
+        await sessao.commit()
+    else:
+        res = await sessao.execute(
+            select(SendQueue).where(
+                SendQueue.id == id,
+                SendQueue.user_id == usuario.id,
+            )
+        )
+        sq = res.scalar_one_or_none()
+        if not sq:
+            raise HTTPException(status_code=404, detail="Envio não encontrado")
+        if sq.status != StatusFilaEnvio.FAILED:
+            raise HTTPException(status_code=400, detail="Este item não está com falha")
+        sq.status = StatusFilaEnvio.PENDING
+        sq.error_message = None
+        sq.generated_message = None  # força regeneração da mensagem
+        await sessao.commit()
+        logger.info("Envio %s (user %s) reenfileirado para reenvio", id, usuario.id)
+
+    return RespostaBase.sucesso({"retentado": True})

@@ -4,6 +4,7 @@ Responsabilidade: Endpoints de gerenciamento da instância WhatsApp do usuário.
 Permite provisionar instância (container Evolution API), consultar status,
 obter QR Code para conexão e listar grupos do WhatsApp conectado.
 """
+import asyncio
 import logging
 import uuid as uuid_mod
 from typing import Annotated
@@ -43,6 +44,16 @@ class EditarGrupoRequest(BaseModel):
     image_base64: str | None = Field(None, description="Imagem em base64 (data:image/...) — prioridade sobre image_url")
 
 
+class PairingCodeRequest(BaseModel):
+    """Body para POST /whatsapp/pairing-code"""
+    numero: str = Field(
+        ...,
+        min_length=10,
+        max_length=20,
+        description="Número WhatsApp no formato internacional, apenas dígitos (ex: 5511999999999)",
+    )
+
+
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -56,17 +67,7 @@ async def _obter_instancia(usuario_id, sessao: AsyncSession):
 
 
 def _base_url_instancia(instancia) -> str:
-    """Retorna a base URL da Evolution API para a instância.
-    Dentro do Docker, usa o nome do container na rede interna (porta 8080).
-    Fora do Docker (dev local), usa localhost:porta_host."""
-    import os
-    # Se estiver rodando dentro de um container Docker, usa o nome do container
-    # na rede interna — localhost não funciona entre containers
-    em_docker = os.path.exists("/.dockerenv")
-    if em_docker and instancia.usuario_id:
-        return f"http://evolution_{instancia.usuario_id}:8080"
-    if instancia.porta_host:
-        return f"http://localhost:{instancia.porta_host}"
+    """Retorna a base URL do container Evolution API compartilhado."""
     return _cfg.evolution_api_base_url
 
 
@@ -163,18 +164,35 @@ async def obter_status(
             "numero_whatsapp": None,
         })
 
-    # Verificar se o container ainda existe antes de consultar Evolution API
-    container_existe = False
+    # Verificar se a instância ainda existe na Evolution API
+    # Começa True (otimista): só remove se a Evolution API CONFIRMAR ausência (200 + lista sem a instância).
+    # Respostas não-200 (401, 403, 500) ou exceções mantêm True para não apagar indevidamente.
+    instancia_existe = True
+    instancia_nome = f"evolution_{usuario.id}"
+    base_url = _base_url_instancia(instancia)
     try:
-        import docker
-        docker_client = docker.from_env()
-        docker_client.containers.get(f"evolution_{usuario.id}")
-        container_existe = True
+        import httpx as _httpx
+        async with _httpx.AsyncClient(timeout=5.0) as http:
+            r = await http.get(
+                f"{base_url}/instance/fetchInstances",
+                headers={"apikey": _cfg.evolution_api_key},
+            )
+            if r.status_code == 200:
+                data = r.json()
+                if isinstance(data, list):
+                    # Evolution API v2 usa "name"; v1 usa "instanceName" ou "instance.instanceName"
+                    instancia_existe = any(
+                        i.get("name") == instancia_nome
+                        or i.get("instanceName") == instancia_nome
+                        or i.get("instance", {}).get("instanceName") == instancia_nome
+                        for i in data
+                    )
+                # Se retornou 200 mas não é lista, não podemos confirmar — mantém True
     except Exception:
-        logger.debug("Container evolution_%s não encontrado", usuario.id)
+        logger.debug("Não foi possível verificar instância na Evolution API", exc_info=True)
+        # instancia_existe já é True — não remove
 
-    if not container_existe:
-        # Container foi removido manualmente — limpar registro órfão
+    if not instancia_existe:
         await sessao.delete(instancia)
         await sessao.commit()
         logger.info("Registro órfão de instância removido", extra={"usuario_id": str(usuario.id)})
@@ -244,21 +262,25 @@ async def obter_qrcode(
 
     instancia_nome = f"evolution_{usuario.id}"
     base_url = _base_url_instancia(instancia)
-    headers = {"apikey": instancia.token_api}
+    # Operações de instância usam o token da instância; criação usa a chave global (admin)
+    instance_headers = {"apikey": instancia.token_api}
+    admin_headers = {"apikey": _cfg.evolution_api_key}
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as http:
             # 1) Garantir que a instância existe na Evolution API (idempotente)
-            #    Se já existir, retorna 403 ou os dados — ignoramos erros esperados.
+            #    Criação é operação admin → usa chave global.
+            #    Se já existir, retorna 403/409 — ignoramos erros esperados.
             try:
                 create_resp = await http.post(
                     f"{base_url}/instance/create",
                     json={
                         "instanceName": instancia_nome,
+                        "token": instancia.token_api,
                         "integration": "WHATSAPP-BAILEYS",
                         "qrcode": True,
                     },
-                    headers=headers,
+                    headers=admin_headers,
                 )
                 # Se criou agora, pode já vir com QR
                 if create_resp.status_code in (200, 201):
@@ -274,7 +296,7 @@ async def obter_qrcode(
 
             # 2) Chamar connect para obter QR code
             url = f"{base_url}/instance/connect/{instancia_nome}"
-            resp = await http.get(url, headers=headers)
+            resp = await http.get(url, headers=instance_headers)
             resp.raise_for_status()
             dados = resp.json()
 
@@ -301,6 +323,130 @@ async def obter_qrcode(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Não foi possível obter o QR Code.",
+        )
+
+
+# ── POST /whatsapp/pairing-code ──────────────────────────────────────────
+
+@roteador.post(
+    "/pairing-code",
+    response_model=RespostaBase[dict],
+    summary="Solicitar código de pareamento WhatsApp (sem QR Code)",
+)
+async def solicitar_pairing_code(
+    body: PairingCodeRequest,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+    usuario=Depends(obter_usuario_atual),
+):
+    """
+    Solicita um código de pareamento numérico de 8 dígitos via Evolution API.
+    Alternativa ao QR Code — ideal para usuários mobile.
+
+    Fluxo:
+      1. Chama POST /instance/connect/{instanceName} com o número do usuário
+      2. Evolution API retorna pairingCode (8 dígitos)
+      3. Usuário digita o código em WhatsApp > Dispositivos vinculados > Conectar com número
+    """
+    import re
+    import httpx
+
+    # Sanitizar: só dígitos
+    numero_limpo = re.sub(r"\D", "", body.numero)
+    if len(numero_limpo) < 10 or len(numero_limpo) > 15:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Número inválido. Use formato internacional com código do país (ex: 5511999999999).",
+        )
+
+    instancia = await _obter_instancia(usuario.id, sessao)
+    if not instancia:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Nenhuma instância WhatsApp provisionada. Use POST /whatsapp/provisionar primeiro.",
+        )
+
+    instancia_nome = f"evolution_{usuario.id}"
+    base_url = _base_url_instancia(instancia)
+    instance_headers = {"apikey": instancia.token_api}
+    admin_headers = {"apikey": _cfg.evolution_api_key}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as http:
+            # Para pairing code, a instância precisa estar em modo sem QR (qrcode: false).
+            # Deletar e recriar garante estado limpo — caso já exista com qrcode: true.
+            try:
+                del_resp = await http.delete(
+                    f"{base_url}/instance/delete/{instancia_nome}",
+                    headers=admin_headers,
+                )
+                logger.debug("Delete pré-pairing: status=%s", del_resp.status_code)
+                # Aguarda o DB propagar o delete antes de recriar
+                await asyncio.sleep(1)
+            except Exception:
+                logger.debug("Delete da instância antes do pairing (pode não existir)", exc_info=True)
+
+            create_resp = await http.post(
+                f"{base_url}/instance/create",
+                json={
+                    "instanceName": instancia_nome,
+                    "token": instancia.token_api,
+                    "integration": "WHATSAPP-BAILEYS",
+                    "qrcode": False,   # OBRIGATÓRIO para pairing code funcionar
+                },
+                headers=admin_headers,
+            )
+            logger.debug("Create para pairing: status=%s", create_resp.status_code)
+            if create_resp.status_code == 403:
+                # 403 = já existe no DB (delete ainda propagando); aguarda e tenta de novo
+                await asyncio.sleep(2)
+                create_resp = await http.post(
+                    f"{base_url}/instance/create",
+                    json={
+                        "instanceName": instancia_nome,
+                        "token": instancia.token_api,
+                        "integration": "WHATSAPP-BAILEYS",
+                        "qrcode": False,
+                    },
+                    headers=admin_headers,
+                )
+                logger.debug("Create retry para pairing: status=%s", create_resp.status_code)
+
+            # Aguarda socket inicializar antes de solicitar pairing code
+            await asyncio.sleep(2)
+
+            # Evolution API v2.3.7: pairing code via GET /instance/connect/{name}?number={phone}
+            # POST /instance/connect NÃO EXISTE — apenas GET
+            url = f"{base_url}/instance/connect/{instancia_nome}"
+            resp = await http.get(url, params={"number": numero_limpo}, headers=instance_headers)
+            resp.raise_for_status()
+            dados = resp.json()
+
+        pairing_code = dados.get("pairingCode") or dados.get("pairing_code")
+        if not pairing_code:
+            logger.warning("Evolution API não retornou pairingCode: %s", dados)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="A Evolution API não retornou o código de pareamento. Verifique se o número está correto e tente novamente.",
+            )
+
+        return RespostaBase.sucesso({
+            "pairing_code": str(pairing_code),
+            "numero": numero_limpo,
+        })
+
+    except HTTPException:
+        raise
+    except httpx.HTTPStatusError as exc:
+        logger.error("Erro HTTP ao solicitar pairing code: %s", exc.response.text, exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Erro ao comunicar com a Evolution API. Verifique se o número está correto.",
+        )
+    except Exception:
+        logger.error("Erro ao solicitar pairing code", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Não foi possível obter o código de pareamento.",
         )
 
 

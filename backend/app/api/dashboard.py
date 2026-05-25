@@ -16,13 +16,18 @@ from app.nucleo.banco import obter_sessao
 from app.nucleo.dependencias import obter_usuario_atual
 from app.esquemas.comum import RespostaBase
 from app.esquemas.dashboard import (
+    AnaliseIAPipeline,
     DadosGrafico,
     GraficoDashboard,
+    GruposPipeline,
     KPIComparativo,
     KPIsConsolidados,
+    MonitoramentoPipeline,
     PerformancePersona,
     PersonasDashboard,
+    PipelineDashboard,
     PontoGrafico,
+    ProdutosPipeline,
     ResumoDashboard,
     StatusScraper,
     StatusSistema,
@@ -460,3 +465,163 @@ async def status_sistema(
             renovacao_ou_expiracao=renovacao,
         )
     )
+
+
+@roteador.get(
+    "/pipeline",
+    response_model=RespostaBase[PipelineDashboard],
+    summary="Pipeline de produtos, análises de IA, grupos e monitoramento",
+)
+async def pipeline_dashboard(
+    usuario: UsuarioAtual,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+):
+    """
+    Retorna dados operacionais em tempo real:
+    - Funil de produtos Shopee por status
+    - Taxa de aprovação das análises de IA
+    - Alcance dos grupos de campanha
+    - Atividade de monitoramento
+    - Links de afiliado já gerados (cache)
+    """
+    from app.modelos.produto_shopee import (
+        AnaliseProdutoPersona,
+        GrupoCampanha,
+        GrupoMonitorado,
+        GrupoWhatsAppCampanha,
+        MensagemMonitorada,
+        ProdutoShopee,
+        StatusProduto,
+    )
+    from app.modelos.persona import Persona
+    from app.modelos.link_afiliado_cache import LinkAfiliadoCache
+
+    uid = usuario.id  # type: ignore[attr-defined]
+    hoje_inicio = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    # IDs das personas do usuário
+    res_personas = await sessao.execute(
+        select(Persona.id).where(Persona.usuario_id == uid)
+    )
+    persona_ids = [r[0] for r in res_personas.all()]
+
+    if persona_ids:
+        # Produtos visíveis ao usuário = produtos com análise para ao menos uma de suas personas
+        res_prod_ids = await sessao.execute(
+            select(AnaliseProdutoPersona.produto_id)
+            .where(AnaliseProdutoPersona.persona_id.in_(persona_ids))
+            .distinct()
+        )
+        produto_ids = [r[0] for r in res_prod_ids.all()]
+    else:
+        produto_ids = []
+
+    if produto_ids:
+        # Contagem por status
+        res_status = await sessao.execute(
+            select(ProdutoShopee.status, func.count(ProdutoShopee.id))
+            .where(ProdutoShopee.id.in_(produto_ids))
+            .group_by(ProdutoShopee.status)
+        )
+        status_map: dict[str, int] = {row[0].value: row[1] for row in res_status.all()}
+
+        # Novos produtos hoje (buscado_em)
+        res_novos = await sessao.execute(
+            select(func.count(ProdutoShopee.id))
+            .where(
+                ProdutoShopee.id.in_(produto_ids),
+                ProdutoShopee.buscado_em >= hoje_inicio,
+            )
+        )
+        novos_hoje = int(res_novos.scalar_one())
+
+        # Análises IA para as personas do usuário
+        res_analises = await sessao.execute(
+            select(
+                func.count(AnaliseProdutoPersona.id).label("total"),
+                func.count(AnaliseProdutoPersona.id).filter(
+                    AnaliseProdutoPersona.relevante.is_(True)
+                ).label("aprovadas"),
+            )
+            .where(AnaliseProdutoPersona.persona_id.in_(persona_ids))
+        )
+        row_a = res_analises.one()
+        total_analises = int(row_a.total)
+        aprovadas = int(row_a.aprovadas)
+        rejeitadas = total_analises - aprovadas
+        taxa = round((aprovadas / total_analises) * 100, 1) if total_analises > 0 else 0.0
+    else:
+        status_map = {}
+        novos_hoje = 0
+        total_analises = aprovadas = rejeitadas = 0
+        taxa = 0.0
+
+    produtos_pipeline = ProdutosPipeline(
+        total=len(produto_ids),
+        pendente=status_map.get(StatusProduto.PENDENTE.value, 0),
+        aprovado=status_map.get(StatusProduto.APROVADO.value, 0),
+        rejeitado=status_map.get(StatusProduto.REJEITADO.value, 0),
+        enviado=status_map.get(StatusProduto.ENVIADO.value, 0),
+        novos_hoje=novos_hoje,
+    )
+    analise_pipeline = AnaliseIAPipeline(
+        total=total_analises,
+        aprovadas=aprovadas,
+        rejeitadas=rejeitadas,
+        taxa_aprovacao=taxa,
+    )
+
+    # Grupos de campanha e membros
+    res_grupos = await sessao.execute(
+        select(
+            func.count(GrupoWhatsAppCampanha.id).label("total_grupos"),
+            func.coalesce(func.sum(GrupoWhatsAppCampanha.total_membros), 0).label("total_membros"),
+        )
+        .join(GrupoCampanha, GrupoCampanha.id == GrupoWhatsAppCampanha.campanha_id)
+        .where(GrupoCampanha.usuario_id == uid)
+    )
+    row_g = res_grupos.one()
+    grupos_pipeline = GruposPipeline(
+        total_grupos=int(row_g.total_grupos),
+        total_membros=int(row_g.total_membros),
+    )
+
+    # Monitoramento
+    res_mon = await sessao.execute(
+        select(func.count(GrupoMonitorado.id))
+        .where(GrupoMonitorado.usuario_id == uid, GrupoMonitorado.ativo.is_(True))
+    )
+    grupos_monitorados = int(res_mon.scalar_one())
+
+    res_cap = await sessao.execute(
+        select(func.count(MensagemMonitorada.id))
+        .where(
+            MensagemMonitorada.usuario_id == uid,
+            MensagemMonitorada.recebida_em >= hoje_inicio,
+            MensagemMonitorada.tem_link_shopee.is_(True),
+        )
+    )
+    capturas_hoje = int(res_cap.scalar_one())
+
+    mon_pipeline = MonitoramentoPipeline(
+        grupos_monitorados=grupos_monitorados,
+        capturas_hoje=capturas_hoje,
+    )
+
+    # Links de afiliado gerados (cache)
+    res_links = await sessao.execute(
+        select(func.count(LinkAfiliadoCache.id))
+        .where(LinkAfiliadoCache.usuario_id == uid)
+    )
+    links_gerados = int(res_links.scalar_one())
+
+    return RespostaBase.sucesso(
+        PipelineDashboard(
+            produtos=produtos_pipeline,
+            analise_ia=analise_pipeline,
+            grupos=grupos_pipeline,
+            monitoramento=mon_pipeline,
+            links_gerados=links_gerados,
+        )
+    )
+

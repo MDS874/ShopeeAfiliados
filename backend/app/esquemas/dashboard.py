@@ -139,3 +139,45 @@ class TopOfertasDashboard(BaseModel):
     """Resposta do GET /dashboard/top-ofertas."""
     ofertas: list[TopOferta]
     limite: int  # 3 para básico, 10 para completo
+
+
+# ── Pipeline de produtos ──────────────────────────────────────────────────────
+
+class ProdutosPipeline(BaseModel):
+    """Funil de produtos Shopee visíveis ao usuário via suas personas."""
+    total: int
+    pendente: int
+    aprovado: int
+    rejeitado: int
+    enviado: int
+    novos_hoje: int
+
+
+class AnaliseIAPipeline(BaseModel):
+    """Estatísticas das análises de IA para as personas do usuário."""
+    total: int
+    aprovadas: int
+    rejeitadas: int
+    taxa_aprovacao: float  # 0.0 – 100.0
+
+
+class GruposPipeline(BaseModel):
+    """Alcance dos grupos WhatsApp de campanha do usuário."""
+    total_grupos: int
+    total_membros: int
+
+
+class MonitoramentoPipeline(BaseModel):
+    """Atividade de monitoramento de grupos."""
+    grupos_monitorados: int
+    capturas_hoje: int
+
+
+class PipelineDashboard(BaseModel):
+    """Resposta do GET /dashboard/pipeline."""
+    produtos: ProdutosPipeline
+    analise_ia: AnaliseIAPipeline
+    grupos: GruposPipeline
+    monitoramento: MonitoramentoPipeline
+    links_gerados: int  # links no cache de afiliados
+

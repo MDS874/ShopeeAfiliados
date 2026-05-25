@@ -35,7 +35,9 @@ import {
   type MensagemCapturada,
   type MarketplaceCaptura,
   type GrupoMonitoradoStats,
+  type VisibilidadeCaptura,
 } from '../servicos/monitoramento'
+import { useAuthStore } from '../contextos/authStore'
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -161,6 +163,18 @@ const MARKETPLACE_ICONS: Record<MarketplaceCaptura, React.ReactNode> = {
   outro: <Tag className="w-3 h-3" />,
 }
 
+const VISIBILIDADE_LABEL: Record<VisibilidadeCaptura, string> = {
+  global: 'Global',
+  ruby: 'Ruby',
+  diamante: 'Diamante',
+}
+
+const VISIBILIDADE_COLORS: Record<VisibilidadeCaptura, string> = {
+  global: 'bg-green-100 text-green-700',
+  ruby: 'bg-red-100 text-red-700',
+  diamante: 'bg-purple-100 text-purple-700',
+}
+
 // ── CardCaptura ────────────────────────────────────────────────────────────
 
 function CardCaptura({ cap }: { cap: MensagemCapturada }) {
@@ -192,6 +206,11 @@ function CardCaptura({ cap }: { cap: MensagemCapturada }) {
             <span className="text-[10px] font-semibold text-brand-600 bg-brand-50 px-1.5 py-0.5 rounded truncate max-w-[160px]">
               {cap.grupo_nome}
             </span>
+            {cap.visibilidade && (
+              <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded ${VISIBILIDADE_COLORS[cap.visibilidade]}`}>
+                {VISIBILIDADE_LABEL[cap.visibilidade]}
+              </span>
+            )}
           </div>
           {cap.produto_id && (
             <span className="text-[10px] text-gray-400 font-mono truncate">
@@ -248,6 +267,10 @@ type Etapa = 'selecao' | 'feed'
 type Aba = 'selecao' | 'capturas'
 
 export default function PaginaMonitoramento() {
+  const usuario = useAuthStore((s) => s.usuario)
+  const nivelMonitoramento = usuario?.perfil_admin ? 3 : (usuario?.plano?.nivel_monitoramento ?? 1)
+  const podeAdicionarGrupos = usuario?.perfil_admin || nivelMonitoramento >= 2
+
   const [aba, setAba] = useState<Aba>('selecao')
   const [etapa, setEtapa] = useState<Etapa>('selecao')
   const [grupos, setGrupos] = useState<GrupoMonitoramento[]>([])
@@ -437,9 +460,13 @@ export default function PaginaMonitoramento() {
             </button>
             <button
               onClick={ativarMonitoramento}
-              disabled={selecionados.size === 0 || salvandoGrupos}
+              disabled={selecionados.size === 0 || salvandoGrupos || !podeAdicionarGrupos}
               className="flex items-center gap-2 px-4 py-2 text-sm bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors font-medium"
-              title="Ativa monitoramento automático a cada 2min. Os grupos marcados serão monitorados; os desmarcados serão desativados."
+              title={
+                !podeAdicionarGrupos
+                  ? 'Plano Ouro: somente monitoramento global disponível. Faça upgrade para Ruby ou Diamante.'
+                  : 'Ativa monitoramento automático a cada 2min. Os grupos marcados serão monitorados; os desmarcados serão desativados.'
+              }
             >
               {salvandoGrupos ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -508,6 +535,16 @@ export default function PaginaMonitoramento() {
         {/* Conteúdo da aba */}
         {aba === 'selecao' ? (
           <>
+            {/* Banner para usuários de nível 1 (Ouro) */}
+            {!podeAdicionarGrupos && (
+              <div className="flex items-center gap-2 bg-yellow-50 border-b border-yellow-200 px-6 py-2">
+                <Tag className="w-4 h-4 text-yellow-600 shrink-0" />
+                <p className="text-xs text-yellow-800">
+                  <strong>Plano Ouro:</strong> Você visualiza capturas globais da plataforma.
+                  Para adicionar seus próprios grupos, faça upgrade para o plano <strong>Ruby</strong> ou <strong>Diamante</strong>.
+                </p>
+              </div>
+            )}
             {/* Toolbar de seleção + busca */}
             <div className="px-6 py-3 bg-gray-50 border-b border-gray-200 flex items-center gap-3">
               <div className="relative flex-1 max-w-xs">
@@ -733,13 +770,10 @@ export default function PaginaMonitoramento() {
               )}
 
               {!carregandoCapturas && capturas.length > 0 && (
-                <div className="max-w-3xl mx-auto space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                   {capturas.map((cap) => (
                     <CardCaptura key={cap.id} cap={cap} />
                   ))}
-                  <p className="text-center text-[10px] text-gray-400 py-2">
-                    {capturas.length} captura{capturas.length !== 1 ? 's' : ''}
-                  </p>
                 </div>
               )}
             </div>

@@ -10,6 +10,10 @@ import {
   DollarSign,
   TrendingUp,
   BarChart3,
+  Package,
+  BrainCircuit,
+  Wifi,
+  KeyRound,
 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { adminServico } from '../../servicos/admin'
@@ -63,6 +67,10 @@ export default function PaginaAdminDashboard() {
     { label: 'Publicações Hoje', valor: kpis.publicacoes_hoje, icone: TrendingUp, cor: 'bg-orange-50 text-orange-600' },
     { label: 'Ofertas', valor: kpis.total_ofertas, icone: ShoppingBag, cor: 'bg-teal-50 text-teal-600' },
     { label: 'Receita Estimada', valor: `R$ ${kpis.receita_estimada_total.toFixed(2)}`, icone: DollarSign, cor: 'bg-emerald-50 text-emerald-600' },
+    { label: 'Produtos Shopee', valor: kpis.total_produtos_shopee, icone: Package, cor: 'bg-rose-50 text-rose-600' },
+    { label: 'Análises IA Hoje', valor: kpis.analises_ia_hoje, icone: BrainCircuit, cor: 'bg-violet-50 text-violet-600' },
+    { label: 'WA Conectados', valor: kpis.instancias_conectadas, icone: Wifi, cor: 'bg-cyan-50 text-cyan-600' },
+    { label: 'Cred. Shopee Config.', valor: kpis.usuarios_com_credenciais_shopee, icone: KeyRound, cor: 'bg-amber-50 text-amber-600' },
   ]
 
   const maxCadastros = Math.max(...dados.cadastros_por_dia.map((c) => c.quantidade), 1)

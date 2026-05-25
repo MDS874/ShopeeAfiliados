@@ -42,6 +42,7 @@ class StatusProduto(str, enum.Enum):
     APROVADO = "aprovado"
     REJEITADO = "rejeitado"
     ENVIADO = "enviado"
+    EXPIRADO = "expirado"
 
 
 class StatusGrupo(str, enum.Enum):
@@ -1144,3 +1145,123 @@ class AnalysisControl(Base):
             f"products_analyzed={self.products_analyzed}>"
         )
 
+
+# ── Análise de Envio Manual ────────────────────────────────────────────────────
+
+
+class AnaliseEnvioManual(Base):
+    """
+    Tabela: analises_envio_manual
+    Registra análises diárias dos produtos enviados manualmente para identificar
+    por que não foram enviados automaticamente e gerar sugestões de melhoria de persona.
+
+    Constraint de segurança: sugestões nunca recomendam reduzir comissão mínima abaixo de 3%.
+    """
+
+    __tablename__ = "analises_envio_manual"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        comment="PK UUID gerado automaticamente",
+    )
+
+    send_queue_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("send_queue.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+        comment="Item da fila de envio manual que originou esta análise",
+    )
+
+    produto_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("produtos_shopee.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    persona_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("personas.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    usuario_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("usuarios.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    motivo_nao_automatico: Mapped[Optional[str]] = mapped_column(
+        String(50),
+        nullable=True,
+        comment=(
+            "Código do motivo: pre_rejected_category | pre_rejected_commission | "
+            "sem_analise | baixo_score | rejeitado_ia"
+        ),
+    )
+
+    score_pre_filtro: Mapped[Optional[float]] = mapped_column(
+        Numeric(5, 4),
+        nullable=True,
+        comment="Score calculado pelo pré-filtro (se disponível)",
+    )
+
+    threshold_pre_filtro: Mapped[Optional[float]] = mapped_column(
+        Numeric(5, 4),
+        nullable=True,
+        comment="Threshold usado no pré-filtro no momento da análise",
+    )
+
+    comissao_produto: Mapped[Optional[float]] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+        comment="Comissão % do produto no momento do envio",
+    )
+
+    comissao_minima_persona: Mapped[Optional[float]] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+        comment="Comissão mínima exigida pela persona",
+    )
+
+    # Lista de sugestões geradas — nunca recomendam reduzir comissão mínima abaixo de 3%
+    sugestoes: Mapped[Optional[dict]] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment=(
+            "Lista de sugestões de melhoria da persona. "
+            "Cada item: {tipo, descricao, campo_afetado, valor_sugerido}. "
+            "NUNCA sugerir min_comissao < 3%."
+        ),
+    )
+
+    relatorio_gerado: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="Se o relatório já foi gerado para este item",
+    )
+
+    analisado_em: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Quando a análise foi executada",
+    )
+
+    criado_em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    def __repr__(self) -> str:
+        return (
+            f"<AnaliseEnvioManual id={self.id} "
+            f"produto_id={self.produto_id} "
+            f"motivo={self.motivo_nao_automatico}>"
+        )

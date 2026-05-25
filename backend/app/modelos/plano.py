@@ -74,6 +74,13 @@ class Plano(Base, ModeloBase):
         comment="Dias de trial gratuito (7 para Free, 0 para demais)",
     )
 
+    nivel_monitoramento: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        comment="Nível de acesso ao monitoramento: 0=sem acesso, 1=Ouro(global), 2=Ruby(compartilhado), 3=Diamante(privado)",
+    )
+
     stripe_price_id: Mapped[Optional[str]] = mapped_column(
         String(200),
         unique=True,

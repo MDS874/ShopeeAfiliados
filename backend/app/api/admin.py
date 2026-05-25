@@ -14,6 +14,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, status
+from pydantic import BaseModel, Field
 from sqlalchemy import case, cast, Date, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -328,6 +329,37 @@ async def dashboard_gerencial(
         await sessao.execute(select(func.coalesce(func.sum(Metrica.receita_estimada), 0)))
     ).scalar() or 0
 
+    # ── Novos KPIs ─────────────────────────────────────────────────────────
+    from app.modelos.produto_shopee import ProdutoShopee
+    from app.modelos.classificacao_ia import ClassificacaoIA
+    from app.modelos.instancia_whatsapp import InstanciaWhatsapp, StatusInstancia
+    from app.modelos.conta_afiliado import ContaAfiliado, MarketplaceEnum
+
+    total_produtos_shopee = (
+        await sessao.execute(select(func.count(ProdutoShopee.id)))
+    ).scalar() or 0
+
+    analises_ia_hoje = (
+        await sessao.execute(
+            select(func.count(ClassificacaoIA.id))
+            .where(cast(ClassificacaoIA.classificado_em, Date) == hoje)
+        )
+    ).scalar() or 0
+
+    instancias_conectadas = (
+        await sessao.execute(
+            select(func.count(InstanciaWhatsapp.id))
+            .where(InstanciaWhatsapp.status == StatusInstancia.CONECTADO)
+        )
+    ).scalar() or 0
+
+    usuarios_com_credenciais_shopee = (
+        await sessao.execute(
+            select(func.count(ContaAfiliado.id))
+            .where(ContaAfiliado.marketplace == MarketplaceEnum.SHOPEE)
+        )
+    ).scalar() or 0
+
     kpis = AdminKPIs(
         total_usuarios=total_usuarios,
         usuarios_ativos=usuarios_ativos,
@@ -338,6 +370,10 @@ async def dashboard_gerencial(
         publicacoes_hoje=publicacoes_hoje,
         total_ofertas=total_ofertas,
         receita_estimada_total=float(receita_total),
+        total_produtos_shopee=int(total_produtos_shopee),
+        analises_ia_hoje=int(analises_ia_hoje),
+        instancias_conectadas=int(instancias_conectadas),
+        usuarios_com_credenciais_shopee=int(usuarios_com_credenciais_shopee),
     )
 
     # ── Usuários por plano ─────────────────────────────────
@@ -526,3 +562,206 @@ async def importar_ids_shopee_lista(
         extra={"total": len(item_ids)},
     )
     return RespostaBase.sucesso({"enfileirados": len(item_ids)})
+
+
+# ── Sessões WhatsApp ──────────────────────────────────────────────────────────
+
+class AdminSessaoWhatsApp(BaseModel):
+    """Dados de uma instância WhatsApp para o painel admin."""
+    id: UUID
+    usuario_id: UUID
+    usuario_nome: str
+    usuario_email: str
+    numero_whatsapp: Optional[str]
+    status: str
+    is_master: bool
+    criado_em: datetime
+    dias_ativo: int
+    warming_override_dias: Optional[int]
+    nivel_warming: int           # dias efetivos usados no cálculo (override ou real)
+    limite_diario: int           # mensagens/dia no nível atual
+    label_nivel: str             # rótulo legível, ex: "Semana 2 — Aquecendo"
+    grupos_monitorados: int
+    grupos_envio: int
+
+    model_config = {"from_attributes": True}
+
+
+class AtualizarWarmingReq(BaseModel):
+    warming_override_dias: Optional[int] = Field(
+        None,
+        ge=0,
+        description="Dias equivalentes de warming (0-999). None remove o override.",
+    )
+
+
+def _label_warming(dias: int) -> tuple[int, str]:
+    """Retorna (limite_diario, label) para um dado número de dias de warming."""
+    if dias <= 7:
+        return 20, "Semana 1 — Iniciante (20 msg/dia)"
+    elif dias <= 14:
+        return 50, "Semana 2 — Aquecendo (50 msg/dia)"
+    elif dias <= 21:
+        return 100, "Semana 3 — Normal (100 msg/dia)"
+    elif dias <= 30:
+        return 200, "Semana 4 — Estabelecido (200 msg/dia)"
+    else:
+        return 500, "Mês 2+ — Aquecido (500 msg/dia)"
+
+
+@roteador.get(
+    "/sessoes-whatsapp",
+    response_model=RespostaBase[list[AdminSessaoWhatsApp]],
+    summary="Listar todas as sessões WhatsApp (admin)",
+)
+async def listar_sessoes_whatsapp(
+    _admin: AdminAtual,
+    sessao: AsyncSession = Depends(obter_sessao),
+):
+    from app.modelos.instancia_whatsapp import InstanciaWhatsapp
+    from app.modelos.usuario import Usuario
+    from app.modelos.produto_shopee import GrupoMonitorado, GrupoCampanha, GrupoWhatsAppCampanha
+
+    agora = datetime.now(timezone.utc)
+
+    # Contagem de grupos monitorados por usuário
+    sq_monitorados = (
+        select(
+            GrupoMonitorado.usuario_id,
+            func.count(GrupoMonitorado.group_jid).label("total"),
+        )
+        .group_by(GrupoMonitorado.usuario_id)
+        .subquery()
+    )
+
+    # Contagem de grupos de envio (GrupoWhatsAppCampanha) por usuário
+    sq_envio = (
+        select(
+            GrupoCampanha.usuario_id,
+            func.count(GrupoWhatsAppCampanha.id).label("total"),
+        )
+        .join(GrupoWhatsAppCampanha, GrupoWhatsAppCampanha.campanha_id == GrupoCampanha.id)
+        .group_by(GrupoCampanha.usuario_id)
+        .subquery()
+    )
+
+    res = await sessao.execute(
+        select(
+            InstanciaWhatsapp,
+            Usuario.nome.label("usuario_nome"),
+            Usuario.email.label("usuario_email"),
+            func.coalesce(sq_monitorados.c.total, 0).label("grupos_monitorados"),
+            func.coalesce(sq_envio.c.total, 0).label("grupos_envio"),
+        )
+        .join(Usuario, Usuario.id == InstanciaWhatsapp.usuario_id)
+        .outerjoin(sq_monitorados, sq_monitorados.c.usuario_id == InstanciaWhatsapp.usuario_id)
+        .outerjoin(sq_envio, sq_envio.c.usuario_id == InstanciaWhatsapp.usuario_id)
+        .order_by(InstanciaWhatsapp.criado_em.desc())
+    )
+    rows = res.all()
+
+    resultado = []
+    for inst, usuario_nome, usuario_email, grupos_monitorados, grupos_envio in rows:
+        dias_ativo = max(1, (agora - inst.criado_em).days) if inst.criado_em else 1
+        nivel_warming = inst.warming_override_dias if inst.warming_override_dias is not None else dias_ativo
+        limite_diario, label_nivel = _label_warming(nivel_warming)
+
+        resultado.append(AdminSessaoWhatsApp(
+            id=inst.id,
+            usuario_id=inst.usuario_id,
+            usuario_nome=usuario_nome,
+            usuario_email=usuario_email,
+            numero_whatsapp=inst.numero_whatsapp,
+            status=inst.status.value if hasattr(inst.status, "value") else inst.status,
+            is_master=inst.is_master,
+            criado_em=inst.criado_em,
+            dias_ativo=dias_ativo,
+            warming_override_dias=inst.warming_override_dias,
+            nivel_warming=nivel_warming,
+            limite_diario=limite_diario,
+            label_nivel=label_nivel,
+            grupos_monitorados=int(grupos_monitorados),
+            grupos_envio=int(grupos_envio),
+        ))
+
+    return RespostaBase.sucesso(resultado)
+
+
+@roteador.patch(
+    "/sessoes-whatsapp/{instancia_id}/warming",
+    response_model=RespostaBase[AdminSessaoWhatsApp],
+    summary="Atualizar nível de warming de uma sessão WhatsApp (admin)",
+)
+async def atualizar_warming_sessao(
+    instancia_id: UUID,
+    corpo: AtualizarWarmingReq,
+    _admin: AdminAtual,
+    sessao: AsyncSession = Depends(obter_sessao),
+):
+    from app.modelos.instancia_whatsapp import InstanciaWhatsapp
+    from app.modelos.usuario import Usuario
+    from app.modelos.produto_shopee import GrupoMonitorado, GrupoCampanha, GrupoWhatsAppCampanha
+
+    res_inst = await sessao.execute(
+        select(InstanciaWhatsapp).where(InstanciaWhatsapp.id == instancia_id)
+    )
+    inst = res_inst.scalar_one_or_none()
+    if not inst:
+        raise HTTPException(status_code=404, detail="Sessão não encontrada")
+
+    inst.warming_override_dias = corpo.warming_override_dias
+    await sessao.commit()
+    await sessao.refresh(inst)
+
+    agora = datetime.now(timezone.utc)
+
+    res_usuario = await sessao.execute(
+        select(Usuario.nome, Usuario.email).where(Usuario.id == inst.usuario_id)
+    )
+    usuario_row = res_usuario.one()
+
+    sq_monitorados = (
+        select(func.count(GrupoMonitorado.group_jid))
+        .where(GrupoMonitorado.usuario_id == inst.usuario_id)
+        .scalar_subquery()
+    )
+    sq_envio = (
+        select(func.count(GrupoWhatsAppCampanha.id))
+        .join(GrupoCampanha, GrupoWhatsAppCampanha.campanha_id == GrupoCampanha.id)
+        .where(GrupoCampanha.usuario_id == inst.usuario_id)
+        .scalar_subquery()
+    )
+    res_counts = await sessao.execute(select(sq_monitorados, sq_envio))
+    grupos_monitorados, grupos_envio = res_counts.one()
+
+    dias_ativo = max(1, (agora - inst.criado_em).days) if inst.criado_em else 1
+    nivel_warming = inst.warming_override_dias if inst.warming_override_dias is not None else dias_ativo
+    limite_diario, label_nivel = _label_warming(nivel_warming)
+
+    logger.info(
+        "Warming override atualizado pelo admin",
+        extra={
+            "instancia_id": str(instancia_id),
+            "warming_override_dias": corpo.warming_override_dias,
+            "nivel_warming": nivel_warming,
+            "limite_diario": limite_diario,
+        },
+    )
+
+    return RespostaBase.sucesso(AdminSessaoWhatsApp(
+        id=inst.id,
+        usuario_id=inst.usuario_id,
+        usuario_nome=usuario_row.nome,
+        usuario_email=usuario_row.email,
+        numero_whatsapp=inst.numero_whatsapp,
+        status=inst.status.value if hasattr(inst.status, "value") else inst.status,
+        is_master=inst.is_master,
+        criado_em=inst.criado_em,
+        dias_ativo=dias_ativo,
+        warming_override_dias=inst.warming_override_dias,
+        nivel_warming=nivel_warming,
+        limite_diario=limite_diario,
+        label_nivel=label_nivel,
+        grupos_monitorados=int(grupos_monitorados or 0),
+        grupos_envio=int(grupos_envio or 0),
+    ))

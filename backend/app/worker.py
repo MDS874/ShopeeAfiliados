@@ -12,7 +12,7 @@ Tasks implementadas neste arquivo:
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from celery import Celery
 from celery.signals import worker_ready, worker_shutdown
@@ -264,9 +264,9 @@ async def _publicar_classificacoes_aprovadas(
     if not classificacoes:
         return 0
 
-    # Usar porta dinâmica da instância quando disponível
+    # Usar container Evolution na rede Docker (nome previsível: evolution_{user_id})
     base_url_evolution = (
-        f"http://host.docker.internal:{instancia.porta_host}"
+        f"http://evolution_{usuario_id}:8080"
         if instancia.porta_host
         else _cfg.evolution_api_base_url
     )
@@ -1112,7 +1112,7 @@ def tarefa_enviar_oferta_shopee_grupos(self, analise_id: str, usuario_id: str) -
                 return {"status": "ignorado", "motivo": "sem_campanhas_ativas"}
 
             base_url = (
-                f"http://host.docker.internal:{instancia.porta_host}"
+                f"http://evolution_{usuario_id}:8080"
                 if instancia.porta_host
                 else cfg.evolution_api_base_url
             )
@@ -1500,7 +1500,7 @@ def tarefa_processar_fila_envio(self) -> dict:
                         continue
 
                     base_url = (
-                        f"http://host.docker.internal:{instancia.porta_host}"
+                        f"http://evolution_{item.user_id}:8080"
                         if instancia.porta_host
                         else cfg.evolution_api_base_url
                     )
@@ -1509,6 +1509,29 @@ def tarefa_processar_fila_envio(self) -> dict:
                         token=instancia.token_api,
                         instancia=f"evolution_{item.user_id}",
                     )
+
+                    # 4b. Verificar status REAL da conexão na Evolution API
+                    try:
+                        status_evo = await cliente.obter_status_conexao()
+                    except Exception as exc_status:
+                        logger.warning(
+                            f"Não foi possível verificar status Evolution API: {exc_status}",
+                            extra={"item_id": item.id}
+                        )
+                        status_evo = "close"
+
+                    if status_evo != "open":
+                        logger.warning(
+                            f"Instância Evolution desconectada (status={status_evo}) — "
+                            f"atualizando DB e pulando item {item.id}",
+                            extra={"item_id": item.id, "usuario_id": str(item.user_id)}
+                        )
+                        instancia.status = StatusInstancia.DESCONECTADO
+                        item.status = StatusFilaEnvio.FAILED
+                        item.error_message = f"Instância WhatsApp desconectada (Evolution status={status_evo})"
+                        await sessao.commit()
+                        items_failed += 1
+                        continue
 
                     # 5. Buscar grupos WhatsApp da campanha
                     res_grupos = await sessao.execute(
@@ -1532,6 +1555,8 @@ def tarefa_processar_fila_envio(self) -> dict:
                     await sessao.commit()
                     
                     enviou_algum = False
+                    grupos_pulados_duplicata = 0
+                    grupos_pulados_limite_diario = 0
                     for grupo in grupos:
                         # Verificar limite diário do grupo
                         if campanha.max_envios_por_dia:
@@ -1544,6 +1569,7 @@ def tarefa_processar_fila_envio(self) -> dict:
                             )
                             if res_count.scalar_one() >= campanha.max_envios_por_dia:
                                 logger.debug(f"Grupo {grupo.id} atingiu limite diário")
+                                grupos_pulados_limite_diario += 1
                                 continue
 
                         # Verificar duplicata
@@ -1555,16 +1581,27 @@ def tarefa_processar_fila_envio(self) -> dict:
                         )
                         if res_dup.scalar_one_or_none():
                             logger.debug(f"Produto {item.product_id} já enviado para grupo {grupo.id}")
+                            grupos_pulados_duplicata += 1
                             continue
 
                         # Enviar mensagem
                         try:
                             if produto.url_imagem:
-                                await cliente.enviar_imagem_com_legenda(
-                                    grupo.id_grupo_whatsapp,
-                                    produto.url_imagem,
-                                    item.generated_message,
-                                )
+                                try:
+                                    await cliente.enviar_imagem_com_legenda(
+                                        grupo.id_grupo_whatsapp,
+                                        produto.url_imagem,
+                                        item.generated_message,
+                                    )
+                                except Exception as exc_media:
+                                    # Fallback: Evolution API falhou ao enviar mídia (ex: 500)
+                                    # Tenta enviar somente o texto
+                                    logger.warning(
+                                        f"sendMedia falhou para grupo {grupo.id_grupo_whatsapp}, "
+                                        f"tentando sendText como fallback: {exc_media}",
+                                        extra={"item_id": item.id}
+                                    )
+                                    await cliente.enviar_mensagem(grupo.id_grupo_whatsapp, item.generated_message)
                             else:
                                 await cliente.enviar_mensagem(grupo.id_grupo_whatsapp, item.generated_message)
                             
@@ -1586,7 +1623,8 @@ def tarefa_processar_fila_envio(self) -> dict:
                                 extra={"item_id": item.id, "erro": str(exc_send)}
                             )
 
-                    # 7. Marcar como enviado ou falho
+                    # 7. Marcar como enviado ou tratar o motivo da falha
+                    total_grupos = len(grupos)
                     if enviou_algum:
                         item.status = StatusFilaEnvio.SENT
                         item.sent_at = agora
@@ -1595,9 +1633,34 @@ def tarefa_processar_fila_envio(self) -> dict:
                             f"Item {item.id} processado e enviado com sucesso",
                             extra={"item_id": item.id}
                         )
+                    elif grupos_pulados_duplicata == total_grupos:
+                        # Produto já foi enviado para todos os grupos → considera entregue
+                        item.status = StatusFilaEnvio.SENT
+                        item.sent_at = agora
+                        item.error_message = "Produto já havia sido enviado a todos os grupos (deduplicado)"
+                        items_enviados += 1
+                        logger.info(
+                            f"Item {item.id} marcado como SENT: produto já entregue a todos os grupos",
+                            extra={"item_id": item.id, "grupos": total_grupos}
+                        )
+                    elif grupos_pulados_limite_diario > 0 and grupos_pulados_duplicata + grupos_pulados_limite_diario == total_grupos:
+                        # Todos os grupos bloqueados pelo limite diário → reagendar para amanhã
+                        amanha = (agora + timedelta(days=1)).replace(hour=0, minute=1, second=0, microsecond=0)
+                        item.status = StatusFilaEnvio.PENDING
+                        item.scheduled_after = amanha
+                        item.error_message = None
+                        logger.info(
+                            f"Item {item.id} reagendado para amanhã: todos os grupos atingiram limite diário",
+                            extra={"item_id": item.id, "agendado_para": str(amanha)}
+                        )
                     else:
                         item.status = StatusFilaEnvio.FAILED
-                        item.error_message = "Nenhum grupo recebeu a mensagem (duplicatas ou limites)"
+                        item.error_message = (
+                            f"Nenhum grupo recebeu a mensagem — "
+                            f"duplicatas: {grupos_pulados_duplicata}, "
+                            f"limite diário: {grupos_pulados_limite_diario}, "
+                            f"total grupos: {total_grupos}"
+                        )
                         items_failed += 1
 
                     await sessao.commit()
@@ -1823,7 +1886,7 @@ def tarefa_capturar_mensagens_grupos(self) -> dict:
         from sqlalchemy import select
         from app.nucleo.banco import FabricaSessaoAsync
         from app.modelos.grupo_monitorado import GrupoMonitoradoAuto as GrupoMonitorado
-        from app.modelos.mensagem_capturada import MensagemCapturada, MarketplaceCaptura
+        from app.modelos.mensagem_capturada import MensagemCapturada, MarketplaceCaptura, VisibilidadeCaptura
         from app.modulos.monitoramento.classificador import classificar_link
 
         _URL_RE = _re.compile(r"https?://\S+")
@@ -1982,6 +2045,20 @@ def tarefa_capturar_mensagens_grupos(self) -> dict:
                     if res_dup.scalar_one_or_none():
                         continue
 
+                    # Visibilidade herdada do grupo de origem
+                    vis_gm = None
+                    for gm_item in grupos_usuario:
+                        if gm_item.grupo_jid == m["grupo_jid"]:
+                            vis_gm = getattr(gm_item, "visibilidade", None)
+                            break
+                    if vis_gm is None:
+                        vis_enum = VisibilidadeCaptura.RUBY
+                    else:
+                        try:
+                            vis_enum = VisibilidadeCaptura(vis_gm.value if hasattr(vis_gm, "value") else vis_gm)
+                        except ValueError:
+                            vis_enum = VisibilidadeCaptura.RUBY
+
                     mc = MensagemCapturada(
                         usuario_id=usuario_id,
                         grupo_jid=m["grupo_jid"],
@@ -1993,6 +2070,7 @@ def tarefa_capturar_mensagens_grupos(self) -> dict:
                         texto=m["texto"],
                         thumbnail=m["thumbnail"],
                         timestamp_msg=m["timestamp"] or 0,
+                        visibilidade=vis_enum,
                     )
                     sessao.add(mc)
                     total_capturadas += 1

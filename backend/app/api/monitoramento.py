@@ -378,6 +378,32 @@ async def listar_mensagens_grupos_selecionados(
 
 # ── Endpoints: Monitoramento automático ──────────────────────────────────────
 
+# ── Helpers de visibilidade ───────────────────────────────────────────────────
+
+def _nivel_monitoramento(usuario: Usuario) -> int:
+    """Retorna o nível de monitoramento efetivo do usuário.
+    Admin sempre tem nível 3 (acesso total).
+    """
+    if usuario.perfil_admin:
+        return 3
+    plano = getattr(usuario, "plano", None)
+    return getattr(plano, "nivel_monitoramento", 1) if plano else 0
+
+
+def _visibilidade_usuario(usuario: Usuario) -> str:
+    """Retorna a visibilidade padrão dos grupos que o usuário cria.
+    Admin → global | nivel 2 → ruby | nivel 3 → diamante
+    """
+    if usuario.perfil_admin:
+        return "global"
+    nivel = _nivel_monitoramento(usuario)
+    if nivel >= 3:
+        return "diamante"
+    if nivel >= 2:
+        return "ruby"
+    return "ruby"  # fallback (bloqueado antes de chegar aqui)
+
+
 @roteador.post("/grupos-monitorados", response_model=RespostaBase[list[dict]])
 async def salvar_grupos_monitorados(
     grupos: list[dict],
@@ -393,6 +419,7 @@ async def salvar_grupos_monitorados(
     Grupos que foram removidos da lista são desativados (ativo=False).
     """
     from app.nucleo.flags import feature_liberada
+    from app.modelos.grupo_monitorado import GrupoMonitoradoAuto as GrupoMonitorado, VisibilidadeMonitoramento
 
     liberada, motivo = feature_liberada("clonagem_grupos", usuario.plano)
     if not liberada:
@@ -404,6 +431,14 @@ async def salvar_grupos_monitorados(
         raise HTTPException(
             status_code=403,
             detail="Seu plano não inclui monitoramento automático de grupos. Faça upgrade para continuar.",
+        )
+
+    # Verificar nível de monitoramento do usuário
+    nivel = _nivel_monitoramento(usuario)
+    if nivel < 2 and not usuario.perfil_admin:
+        raise HTTPException(
+            status_code=403,
+            detail="Seu plano (Ouro) só permite visualizar monitoramentos globais. Faça upgrade para adicionar seus próprios grupos.",
         )
 
     from app.modelos.grupo_monitorado import GrupoMonitoradoAuto as GrupoMonitorado
@@ -419,6 +454,8 @@ async def salvar_grupos_monitorados(
             )
 
     jids_novos = {g["jid"] for g in grupos}
+    vis_str = _visibilidade_usuario(usuario)
+    visibilidade = VisibilidadeMonitoramento(vis_str)
 
     # Desativar grupos que não estão mais na seleção
     res_existentes = await sessao.execute(
@@ -444,17 +481,24 @@ async def salvar_grupos_monitorados(
         if gm:
             gm.ativo = True
             gm.grupo_nome = g.get("nome", gm.grupo_nome)
+            gm.visibilidade = visibilidade
         else:
             gm = GrupoMonitorado(
                 usuario_id=usuario.id,
                 grupo_jid=g["jid"],
                 grupo_nome=g.get("nome", "Sem nome"),
                 ativo=True,
+                visibilidade=visibilidade,
             )
             sessao.add(gm)
 
         await sessao.flush()
-        salvos.append({"jid": gm.grupo_jid, "nome": gm.grupo_nome, "ativo": gm.ativo})
+        salvos.append({
+            "jid": gm.grupo_jid,
+            "nome": gm.grupo_nome,
+            "ativo": gm.ativo,
+            "visibilidade": gm.visibilidade.value,
+        })
 
     await sessao.commit()
     return RespostaBase(
@@ -588,10 +632,37 @@ async def listar_capturas(
     """
     Lista mensagens capturadas pelo monitoramento automático.
     Ordenadas por timestamp_msg DESC (mais recentes primeiro).
-    """
-    from app.modelos.mensagem_capturada import MensagemCapturada, MarketplaceCaptura
 
-    filtros = [MensagemCapturada.usuario_id == usuario.id]
+    Regras de visibilidade:
+    - global: visível para todos (nível >= 1)
+    - ruby: visível para todos com acesso (nível >= 1)
+    - diamante: visível somente para o próprio dono
+    - Admin: vê tudo
+    """
+    from app.modelos.mensagem_capturada import MensagemCapturada, MarketplaceCaptura, VisibilidadeCaptura
+    from sqlalchemy import or_
+
+    nivel = _nivel_monitoramento(usuario)
+    if nivel == 0 and not usuario.perfil_admin:
+        return RespostaBase(dados=[], mensagem="Plano sem acesso ao monitoramento")
+
+    # Filtro de visibilidade baseado no plano do usuário
+    if usuario.perfil_admin:
+        # Admin vê tudo
+        filtro_vis = None
+    else:
+        # Todos com nivel >= 1 veem global + ruby
+        # Diamond vê também seus próprios capturas diamante
+        filtro_vis = or_(
+            MensagemCapturada.visibilidade == VisibilidadeCaptura.GLOBAL,
+            MensagemCapturada.visibilidade == VisibilidadeCaptura.RUBY,
+            (MensagemCapturada.visibilidade == VisibilidadeCaptura.DIAMANTE) &
+            (MensagemCapturada.usuario_id == usuario.id),
+        )
+
+    filtros = []
+    if filtro_vis is not None:
+        filtros.append(filtro_vis)
 
     if marketplace:
         try:
@@ -607,13 +678,10 @@ async def listar_capturas(
         filtros.append(MensagemCapturada.grupo_jid == grupo_jid)
 
     offset = (pagina - 1) * limite
-    res = await sessao.execute(
-        select(MensagemCapturada)
-        .where(*filtros)
-        .order_by(MensagemCapturada.timestamp_msg.desc())
-        .offset(offset)
-        .limit(limite)
-    )
+    query = select(MensagemCapturada).order_by(MensagemCapturada.timestamp_msg.desc()).offset(offset).limit(limite)
+    if filtros:
+        query = query.where(*filtros)
+    res = await sessao.execute(query)
     capturas = [
         {
             "id": str(mc.id),
@@ -626,6 +694,7 @@ async def listar_capturas(
             "thumbnail": mc.thumbnail,
             "timestamp_msg": mc.timestamp_msg,
             "capturado_em": mc.criado_em.isoformat() if mc.criado_em else None,
+            "visibilidade": mc.visibilidade.value if mc.visibilidade else "ruby",
         }
         for mc in res.scalars().all()
     ]

@@ -137,6 +137,7 @@ def _registrar_rotas(app: FastAPI) -> None:
     from app.api.monitoramento import roteador as roteador_monitoramento
     from app.api.publicacoes import roteador as roteador_publicacoes
     from app.api.eventos import roteador as roteador_eventos
+    from app.api.afiliados import roteador as roteador_afiliados
 
     app.include_router(roteador_auth, prefix="/auth", tags=["Autenticação"])
     app.include_router(roteador_usuarios, prefix="/usuarios", tags=["Usuários"])
@@ -154,6 +155,7 @@ def _registrar_rotas(app: FastAPI) -> None:
     app.include_router(roteador_monitoramento, tags=["Monitoramento"])
     app.include_router(roteador_publicacoes, tags=["Publicações"])
     app.include_router(roteador_eventos, prefix="/eventos", tags=["Eventos"])
+    app.include_router(roteador_afiliados, prefix="/afiliados", tags=["Afiliados"])
 
     # ── Health check ────────────────────────────────────
     @app.get("/saude", tags=["Sistema"], summary="Health check")

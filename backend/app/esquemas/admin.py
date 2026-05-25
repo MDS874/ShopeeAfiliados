@@ -90,6 +90,11 @@ class AdminKPIs(BaseModel):
     publicacoes_hoje: int
     total_ofertas: int
     receita_estimada_total: float
+    # Novos campos
+    total_produtos_shopee: int
+    analises_ia_hoje: int
+    instancias_conectadas: int
+    usuarios_com_credenciais_shopee: int
 
 
 class AdminUsuariosPorPlano(BaseModel):
@@ -113,7 +118,6 @@ class AdminDashboardGerencial(BaseModel):
     usuarios_por_plano: list[AdminUsuariosPorPlano]
     cadastros_por_dia: list[AdminUsuariosPorDia]
     publicacoes_por_dia: list[AdminPublicacoesPorDia]
-
 
 # ── Feature Flags ──────────────────────────────────────────────────────────────
 

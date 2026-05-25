@@ -33,6 +33,11 @@ export const whatsappServico = {
     return data
   },
 
+  async solicitarPairingCode(numero: string): Promise<RespostaBase<{ pairing_code: string; numero: string }>> {
+    const { data } = await api.post<RespostaBase<{ pairing_code: string; numero: string }>>('/whatsapp/pairing-code', { numero })
+    return data
+  },
+
   async listarGruposInstancia(): Promise<RespostaBase<GrupoWhatsappLive[]>> {
     const { data } = await api.get<RespostaBase<GrupoWhatsappLive[]>>('/whatsapp/grupos')
     return data

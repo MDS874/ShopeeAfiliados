@@ -20,6 +20,12 @@ import {
   AlertCircle,
   Trophy,
   Activity,
+  Package,
+  BrainCircuit,
+  Users,
+  Radio,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react'
 import {
   Chart as ChartJS,
@@ -42,6 +48,7 @@ import type {
   TopOfertasDashboard,
   StatusSistema,
   KPIComparativo,
+  PipelineDashboard,
 } from '../tipos'
 
 ChartJS.register(
@@ -85,24 +92,27 @@ export default function PaginaDashboard() {
   const [personas, setPersonas] = useState<PersonasDashboard | null>(null)
   const [topOfertas, setTopOfertas] = useState<TopOfertasDashboard | null>(null)
   const [status, setStatus] = useState<StatusSistema | null>(null)
+  const [pipeline, setPipeline] = useState<PipelineDashboard | null>(null)
 
   const carregar = useCallback(async () => {
     setCarregando(true)
     setErro(null)
     try {
       const params = { periodo }
-      const [rResumo, rGrafico, rPersonas, rTop, rStatus] = await Promise.all([
+      const [rResumo, rGrafico, rPersonas, rTop, rStatus, rPipeline] = await Promise.all([
         dashboardServico.resumo(params),
         dashboardServico.grafico(params),
         dashboardServico.personas(params),
         dashboardServico.topOfertas(params),
         dashboardServico.statusSistema(),
+        dashboardServico.pipeline(),
       ])
       setResumo(rResumo.dados)
       setGrafico(rGrafico.dados)
       setPersonas(rPersonas.dados)
       setTopOfertas(rTop.dados)
       setStatus(rStatus.dados)
+      setPipeline(rPipeline.dados)
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erro ao carregar dashboard'
       setErro(msg)
@@ -275,6 +285,105 @@ export default function PaginaDashboard() {
           )
         })}
       </div>
+
+      {/* Pipeline Operacional */}
+      {pipeline && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Funil de Produtos */}
+          <div className="card">
+            <div className="card-header flex items-center gap-2">
+              <Package className="w-4 h-4 text-brand-600" />
+              <h2 className="text-sm font-semibold text-gray-700">Pipeline de Produtos</h2>
+              {pipeline.produtos.novos_hoje > 0 && (
+                <span className="ml-auto text-xs bg-green-100 text-green-700 font-medium px-2 py-0.5 rounded-full">
+                  +{pipeline.produtos.novos_hoje} hoje
+                </span>
+              )}
+            </div>
+            <div className="card-body space-y-2">
+              {(
+                [
+                  { label: 'Total no catálogo', valor: pipeline.produtos.total, cor: 'bg-gray-100 text-gray-700' },
+                  { label: 'Pendentes de análise', valor: pipeline.produtos.pendente, cor: 'bg-yellow-100 text-yellow-700' },
+                  { label: 'Aprovados', valor: pipeline.produtos.aprovado, cor: 'bg-green-100 text-green-700' },
+                  { label: 'Rejeitados', valor: pipeline.produtos.rejeitado, cor: 'bg-red-100 text-red-700' },
+                  { label: 'Enviados', valor: pipeline.produtos.enviado, cor: 'bg-blue-100 text-blue-700' },
+                ] as { label: string; valor: number; cor: string }[]
+              ).map(({ label, valor, cor }) => (
+                <div key={label} className="flex items-center justify-between py-1.5 border-b border-gray-50 last:border-0">
+                  <span className="text-sm text-gray-600">{label}</span>
+                  <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${cor}`}>{valor.toLocaleString('pt-BR')}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* IA + Grupos + Monitoramento */}
+          <div className="space-y-4">
+            {/* Análise IA */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <BrainCircuit className="w-4 h-4 text-purple-600" />
+                <h3 className="text-sm font-semibold text-gray-700">Análise de IA</h3>
+                <span className="ml-auto text-xs text-gray-400">{pipeline.analise_ia.total.toLocaleString('pt-BR')} análises</span>
+              </div>
+              <div className="flex items-center gap-3 mb-2">
+                <div className="flex-1 bg-gray-100 rounded-full h-2 overflow-hidden">
+                  <div
+                    className="h-2 rounded-full bg-green-500 transition-all"
+                    style={{ width: `${pipeline.analise_ia.taxa_aprovacao}%` }}
+                  />
+                </div>
+                <span className="text-sm font-bold text-green-700 w-12 text-right">{pipeline.analise_ia.taxa_aprovacao.toFixed(1)}%</span>
+              </div>
+              <div className="flex gap-4 text-xs text-gray-500">
+                <span className="flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5 text-green-500" />{pipeline.analise_ia.aprovadas} aprovadas</span>
+                <span className="flex items-center gap-1"><XCircle className="w-3.5 h-3.5 text-red-400" />{pipeline.analise_ia.rejeitadas} rejeitadas</span>
+              </div>
+            </div>
+
+            {/* Grupos e Alcance */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Users className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-sm font-semibold text-gray-700">Alcance dos Grupos</h3>
+              </div>
+              <div className="flex gap-6">
+                <div>
+                  <p className="text-2xl font-bold text-gray-900">{pipeline.grupos.total_membros.toLocaleString('pt-BR')}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">membros no total</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-gray-900">{pipeline.grupos.total_grupos}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">grupos ativos</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-gray-900">{pipeline.links_gerados}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">links gerados</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Monitoramento */}
+            <div className="card p-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Radio className="w-4 h-4 text-orange-500" />
+                <h3 className="text-sm font-semibold text-gray-700">Monitoramento</h3>
+              </div>
+              <div className="flex gap-6">
+                <div>
+                  <p className="text-2xl font-bold text-gray-900">{pipeline.monitoramento.grupos_monitorados}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">grupos monitorados</p>
+                </div>
+                <div>
+                  <p className="text-2xl font-bold text-gray-900">{pipeline.monitoramento.capturas_hoje}</p>
+                  <p className="text-xs text-gray-500 mt-0.5">capturas hoje</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

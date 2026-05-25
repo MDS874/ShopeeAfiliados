@@ -302,25 +302,36 @@ def tarefa_processar_capturas_shopee(self) -> dict:
             re.IGNORECASE,
         )
 
-        # Preço específico de produto: R$ X,XX com centavos (ex: R$ 572,11 ou R$ 1.234,56)
-        # Cupons puros usam valores redondos ("R$ 35 OFF"), nunca preço com centavos
+        # Preço de produto: qualquer valor com R$ (ex: R$ 289, R$ 28,49, R$ 1.234,56)
+        # Inclui preços inteiros (R$ 289) para não confundir com cupons de valor
         _PRECO_PRODUTO_RE = re.compile(
-            r'R\$\s*\d{1,3}(?:\.\d{3})*,\d{2}',
+            r'R\$\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?',
+            re.IGNORECASE,
+        )
+
+        # Frase indicando cupom disponível NO anúncio do produto — não é broadcast de cupom
+        # Ex.: "Resgate o cupom no anúncio", "cupom de 5% OFF no anúncio"
+        _CUPOM_NO_ANUNCIO_RE = re.compile(
+            r'\bcupom\b[^.!?\n]{0,60}no\s+an[uú]ncio',
             re.IGNORECASE,
         )
 
         def _e_mensagem_cupom(texto: str, link: str) -> bool:
             """
-            Retorna True APENAS se a mensagem for de cupom puro, não de produto.
+            Retorna True APENAS se a mensagem for de cupom puro para broadcast, não de produto.
             - Se a URL já contém padrão de produto Shopee → é produto, retorna False
-            - Se o texto tem preço com centavos (R$ X,XX) → é produto com cupom, retorna False
+            - Se o texto tem qualquer preço com R$ → é produto (com ou sem cupom), retorna False
+            - Se o texto menciona "cupom no anúncio" → é produto com cupom disponível, retorna False
             - Caso contrário exige padrão forte de código de cupom no texto
             """
             # URL diretamente resolvível como produto → não é cupom
             if _SHOPEE_PRODUTO_URL_RE.search(link or ""):
                 return False
-            # Tem preço de produto (R$ X,XX com centavos) → produto com cupom, não cupom puro
+            # Tem preço com R$ (inteiro ou decimal) → é mensagem de produto, não cupom puro
             if _PRECO_PRODUTO_RE.search(texto or ""):
+                return False
+            # "Resgate o cupom no anúncio" / "cupom de X% no anúncio" → produto com desconto in-app
+            if _CUPOM_NO_ANUNCIO_RE.search(texto or ""):
                 return False
             # URL encurtada ou genérica → exige sinal forte de código de cupom
             return bool(_CUPOM_CODE_RE.search(texto or ""))
@@ -750,3 +761,79 @@ def tarefa_importar_ids_shopee(self, item_ids: list[str]) -> dict:
         return {"status": "ok", "novos": novos, "atualizados": atualizados, "erros": erros}
 
     return asyncio.run(_run())
+
+
+@celery_app.task(
+    bind=True,
+    name="app.workers.shopee.tasks.tarefa_expirar_ofertas",
+    max_retries=1,
+    default_retry_delay=120,
+    soft_time_limit=120,
+    time_limit=180,
+    queue="queue_shopee",
+)
+def tarefa_expirar_ofertas(self) -> dict:
+    """
+    Marca como EXPIRADO qualquer produto com buscado_em > 48h
+    cujo status ainda seja PENDENTE ou APROVADO.
+
+    Também cancela (FAILED) os itens da fila de envio associados.
+
+    Queue: queue_shopee  |  Frequência: a cada 30 min
+    """
+    async def _run() -> dict:
+        from datetime import datetime, timezone, timedelta
+        from sqlalchemy import select, update as sql_update
+        from app.nucleo.banco import FabricaSessaoAsync
+        from app.modelos.produto_shopee import ProdutoShopee, StatusProduto, SendQueue, StatusFilaEnvio
+
+        limite = datetime.now(timezone.utc) - timedelta(hours=48)
+
+        async with FabricaSessaoAsync() as sessao:
+            # 1. Buscar IDs dos produtos que devem expirar
+            res = await sessao.execute(
+                select(ProdutoShopee.id).where(
+                    ProdutoShopee.buscado_em < limite,
+                    ProdutoShopee.status.in_([StatusProduto.PENDENTE, StatusProduto.APROVADO]),
+                )
+            )
+            ids_expirar = [row[0] for row in res.all()]
+
+            if not ids_expirar:
+                return {"status": "ok", "expirados": 0, "fila_cancelados": 0}
+
+            # 2. Marcar produtos como EXPIRADO
+            await sessao.execute(
+                sql_update(ProdutoShopee)
+                .where(ProdutoShopee.id.in_(ids_expirar))
+                .values(status=StatusProduto.EXPIRADO)
+            )
+
+            # 3. Cancelar itens PENDING/GENERATING/READY na fila de envio
+            res_fila = await sessao.execute(
+                sql_update(SendQueue)
+                .where(
+                    SendQueue.product_id.in_(ids_expirar),
+                    SendQueue.status.in_([
+                        StatusFilaEnvio.PENDING,
+                        StatusFilaEnvio.GENERATING,
+                        StatusFilaEnvio.READY,
+                    ]),
+                )
+                .values(
+                    status=StatusFilaEnvio.FAILED,
+                    error_message="Oferta expirada (coleta > 48h)",
+                )
+            )
+            fila_cancelados = res_fila.rowcount
+
+            await sessao.commit()
+
+        logger.info(
+            "tarefa_expirar_ofertas: %d produto(s) expirado(s), %d item(s) de fila cancelados",
+            len(ids_expirar), fila_cancelados,
+        )
+        return {"status": "ok", "expirados": len(ids_expirar), "fila_cancelados": fila_cancelados}
+
+    return asyncio.run(_run())
+

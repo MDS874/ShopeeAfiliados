@@ -27,6 +27,8 @@ export interface MensagemMonitoramento {
 
 export type MarketplaceCaptura = 'shopee' | 'ml' | 'amazon' | 'outro'
 
+export type VisibilidadeCaptura = 'global' | 'ruby' | 'diamante'
+
 export interface MensagemCapturada {
   id: string
   grupo_jid: string
@@ -38,12 +40,14 @@ export interface MensagemCapturada {
   thumbnail: string | null
   timestamp_msg: number
   capturado_em: string | null
+  visibilidade: VisibilidadeCaptura
 }
 
 export interface GrupoMonitorado {
   jid: string
   nome: string
   ultimo_checkpoint: number | null
+  visibilidade?: VisibilidadeCaptura
 }
 
 export interface GrupoMonitoradoStats extends GrupoMonitorado {

@@ -16,7 +16,10 @@ import {
   ListChecks,
   Loader2,
   MessageSquare,
+  Package,
+  Percent,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Tag,
@@ -84,9 +87,9 @@ const ABAS: { id: AbaStatus; label: string; statuses: StatusEnvio[] | null }[] =
   { id: 'falhou', label: 'Falhou', statuses: ['failed'] },
 ]
 
-// ── Modal de mensagem ─────────────────────────────────────────────────────────
+// ── Modal Ver Oferta ──────────────────────────────────────────────────────────
 
-function ModalMensagem({
+function ModalOferta({
   envio,
   onFechar,
 }: {
@@ -94,6 +97,9 @@ function ModalMensagem({
   onFechar: () => void
 }) {
   const [copiado, setCopiado] = useState(false)
+  const [aba, setAba] = useState<'produto' | 'mensagem'>(
+    envio.tipo === 'produto' ? 'produto' : 'mensagem'
+  )
 
   async function copiar() {
     if (!envio.generated_message) return
@@ -107,24 +113,48 @@ function ModalMensagem({
     }
   }
 
+  const p = envio.produto
+  const comissaoRS = p?.valor_comissao
+    ? p.valor_comissao
+    : p?.percentual_comissao && p.preco_com_desconto
+      ? (p.preco_com_desconto * p.percentual_comissao) / 100
+      : null
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       onClick={onFechar}
     >
       <div
-        className="bg-white rounded-xl shadow-xl w-full max-w-lg flex flex-col gap-4 p-6"
+        className="bg-white rounded-xl shadow-xl w-full max-w-xl flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabeçalho */}
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-gray-900">
-              {envio.tipo === 'cupom' ? 'Cupom enviado' : 'Mensagem enviada'}
-            </h2>
-            <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">
-              {envio.produto?.nome ?? 'Cupom Shopee'}
-            </p>
+        <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3">
+          <div className="flex gap-3 items-start">
+            {/* Miniatura */}
+            {p?.url_imagem ? (
+              <img
+                src={p.url_imagem}
+                alt={p.nome}
+                className="w-14 h-14 rounded-lg object-cover border border-gray-200 shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-lg bg-gray-100 flex items-center justify-center border border-gray-200 shrink-0">
+                <Package className="w-6 h-6 text-gray-300" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-gray-900 leading-snug line-clamp-2">
+                {p?.nome ?? (envio.cupom?.texto_original?.slice(0, 80) ?? 'Cupom Shopee')}
+              </h2>
+              {envio.campanha && (
+                <p className="text-xs text-gray-400 mt-0.5 flex items-center gap-1">
+                  <Send className="w-3 h-3" />
+                  {envio.campanha.nome}
+                </p>
+              )}
+            </div>
           </div>
           <button
             onClick={onFechar}
@@ -134,59 +164,275 @@ function ModalMensagem({
           </button>
         </div>
 
-        {/* Dados básicos */}
-        <div className="flex items-center gap-3 text-xs text-gray-500 border-t border-b border-gray-100 py-3">
-          <span className="flex items-center gap-1">
-            <CalendarDays className="w-3.5 h-3.5" />
-            {formatarData(envio.sent_at ?? envio.criado_em)}
-          </span>
-          {envio.campanha && (
-            <span className="flex items-center gap-1">
-              <Send className="w-3.5 h-3.5" />
-              {envio.campanha.nome}
-            </span>
+        {/* Abas */}
+        {envio.tipo === 'produto' && (
+          <div className="flex border-b border-gray-200 px-5">
+            <button
+              onClick={() => setAba('produto')}
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+                aba === 'produto'
+                  ? 'border-brand-600 text-brand-700'
+                  : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              Detalhes do produto
+            </button>
+            <button
+              onClick={() => setAba('mensagem')}
+              className={`px-3 py-2 text-xs font-medium border-b-2 transition-colors ${
+                aba === 'mensagem'
+                  ? 'border-brand-600 text-brand-700'
+                  : 'border-transparent text-gray-500 hover:text-gray-700'
+              }`}
+            >
+              Mensagem
+            </button>
+          </div>
+        )}
+
+        {/* Conteúdo scrollável */}
+        <div className="overflow-y-auto flex-1 px-5 py-4 flex flex-col gap-4">
+
+          {/* ── Aba Produto ── */}
+          {aba === 'produto' && p && (
+            <>
+              {/* Preços */}
+              <div>
+                <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2">Preço</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-brand-50 rounded-lg p-3">
+                    <p className="text-[10px] text-brand-500 font-medium">Com desconto</p>
+                    <p className="text-lg font-bold text-brand-700">
+                      {formatarPreco(p.preco_com_desconto)}
+                    </p>
+                  </div>
+                  {p.preco_original != null && p.preco_original > p.preco_com_desconto && (
+                    <div className="bg-gray-50 rounded-lg p-3">
+                      <p className="text-[10px] text-gray-400 font-medium">Original</p>
+                      <p className="text-lg font-bold text-gray-500 line-through">
+                        {formatarPreco(p.preco_original)}
+                      </p>
+                    </div>
+                  )}
+                  {p.percentual_desconto != null && p.percentual_desconto > 0 && (
+                    <div className="bg-red-50 rounded-lg p-3">
+                      <p className="text-[10px] text-red-400 font-medium">Desconto</p>
+                      <p className="text-lg font-bold text-red-600">-{p.percentual_desconto.toFixed(0)}%</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Comissão */}
+              {(p.percentual_comissao != null || comissaoRS != null) && (
+                <div>
+                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2">Comissão</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {p.percentual_comissao != null && (
+                      <div className="bg-green-50 rounded-lg p-3 flex items-center gap-2">
+                        <Percent className="w-4 h-4 text-green-500 shrink-0" />
+                        <div>
+                          <p className="text-[10px] text-green-500 font-medium">Percentual</p>
+                          <p className="text-base font-bold text-green-700">{p.percentual_comissao.toFixed(2)}%</p>
+                        </div>
+                      </div>
+                    )}
+                    {comissaoRS != null && (
+                      <div className="bg-green-50 rounded-lg p-3 flex items-center gap-2">
+                        <span className="text-green-500 font-bold text-sm shrink-0">R$</span>
+                        <div>
+                          <p className="text-[10px] text-green-500 font-medium">Valor estimado</p>
+                          <p className="text-base font-bold text-green-700">{formatarPreco(comissaoRS)}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Datas */}
+              <div>
+                <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2">Datas</p>
+                <div className="flex flex-col gap-2 text-sm">
+                  {p.buscado_em && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500 flex items-center gap-1.5">
+                        <CalendarDays className="w-3.5 h-3.5" />
+                        Coletado em
+                      </span>
+                      <span className="text-gray-700 font-medium">{formatarData(p.buscado_em)}</span>
+                    </div>
+                  )}
+                  {envio.criado_em && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5" />
+                        Enfileirado em
+                      </span>
+                      <span className="text-gray-700 font-medium">{formatarData(envio.criado_em)}</span>
+                    </div>
+                  )}
+                  {envio.scheduled_after && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500 flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-yellow-500" />
+                        Agendado para
+                      </span>
+                      <span className="text-yellow-700 font-medium">{formatarData(envio.scheduled_after)}</span>
+                    </div>
+                  )}
+                  {envio.sent_at && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500 flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />
+                        Enviado em
+                      </span>
+                      <span className="text-green-700 font-medium">{formatarData(envio.sent_at)}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Alcance */}
+              {envio.grupos_receberam > 0 && (
+                <div>
+                  <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide mb-2">Alcance</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="bg-gray-50 rounded-lg p-3 flex items-center gap-2">
+                      <Send className="w-4 h-4 text-gray-400 shrink-0" />
+                      <div>
+                        <p className="text-[10px] text-gray-400 font-medium">Grupos</p>
+                        <p className="text-base font-bold text-gray-700">{envio.grupos_receberam}</p>
+                      </div>
+                    </div>
+                    {envio.membros_alcancados > 0 && (
+                      <div className="bg-gray-50 rounded-lg p-3 flex items-center gap-2">
+                        <Users className="w-4 h-4 text-gray-400 shrink-0" />
+                        <div>
+                          <p className="text-[10px] text-gray-400 font-medium">Membros</p>
+                          <p className="text-base font-bold text-gray-700">~{envio.membros_alcancados}</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Origem */}
+              <div className="flex items-center justify-between text-xs text-gray-400">
+                <span>Origem do envio</span>
+                <span className={`px-2 py-0.5 rounded-full font-medium ${
+                  envio.origin === 'manual'
+                    ? 'bg-orange-100 text-orange-700'
+                    : 'bg-blue-100 text-blue-600'
+                }`}>
+                  {envio.origin === 'manual' ? 'Manual' : 'Automático (IA)'}
+                </span>
+              </div>
+
+              {/* Ações */}
+              <div className="flex items-center gap-2 pt-1 border-t border-gray-100">
+                {envio.affiliate_url && (
+                  <a
+                    href={envio.affiliate_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg bg-brand-600 text-white hover:bg-brand-700 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Abrir oferta
+                  </a>
+                )}
+                {envio.generated_message && (
+                  <button
+                    onClick={() => setAba('mensagem')}
+                    className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    Ver mensagem
+                  </button>
+                )}
+              </div>
+            </>
           )}
-          {envio.grupos_receberam > 0 && (
-            <span className="flex items-center gap-1">
-              <Users className="w-3.5 h-3.5" />
-              {envio.grupos_receberam} grupo{envio.grupos_receberam !== 1 ? 's' : ''}
-            </span>
+
+          {/* ── Aba Mensagem ── */}
+          {(aba === 'mensagem' || envio.tipo === 'cupom') && (
+            <>
+              {/* Para cupom, mostrar datas aqui */}
+              {envio.tipo === 'cupom' && (
+                <div className="flex flex-col gap-2 text-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-500 flex items-center gap-1.5">
+                      <CalendarDays className="w-3.5 h-3.5" />
+                      Enviado em
+                    </span>
+                    <span className="text-gray-700 font-medium">
+                      {formatarData(envio.sent_at ?? envio.criado_em)}
+                    </span>
+                  </div>
+                  {envio.grupos_receberam > 0 && (
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-500 flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5" />
+                        Grupos
+                      </span>
+                      <span className="text-gray-700 font-medium">{envio.grupos_receberam}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {envio.generated_message ? (
+                <>
+                  <pre className="text-sm text-gray-800 whitespace-pre-wrap font-sans bg-gray-50 rounded-lg p-4 max-h-72 overflow-y-auto border border-gray-200">
+                    {envio.generated_message}
+                  </pre>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={copiar}
+                      className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 transition-colors"
+                    >
+                      <Copy className="w-4 h-4" />
+                      {copiado ? 'Copiado!' : 'Copiar mensagem'}
+                    </button>
+                    {envio.affiliate_url && (
+                      <a
+                        href={envio.affiliate_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Ver link
+                      </a>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-gray-400 italic">Mensagem não disponível</p>
+              )}
+            </>
           )}
         </div>
-
-        {/* Texto da mensagem */}
-        {envio.generated_message ? (
-          <>
-            <pre className="text-sm text-gray-800 whitespace-pre-wrap font-sans bg-gray-50 rounded-lg p-4 max-h-64 overflow-y-auto border border-gray-200">
-              {envio.generated_message}
-            </pre>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={copiar}
-                className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 transition-colors"
-              >
-                <Copy className="w-4 h-4" />
-                {copiado ? 'Copiado!' : 'Copiar mensagem'}
-              </button>
-              {envio.affiliate_url && (
-                <a
-                  href={envio.affiliate_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  Ver link
-                </a>
-              )}
-            </div>
-          </>
-        ) : (
-          <p className="text-sm text-gray-400 italic">Mensagem não disponível</p>
-        )}
       </div>
     </div>
   )
+}
+
+// ── Helper de prioridade ──────────────────────────────────────────────────────
+
+function getPrioridadeLabel(envio: Envio): { label: string; cor: string } | null {
+  if (envio.origin === 'manual') {
+    return { label: 'Manual', cor: 'bg-orange-100 text-orange-700' }
+  }
+  if (envio.prioridade_envio >= 8) {
+    return { label: 'Alta IA', cor: 'bg-green-100 text-green-700' }
+  }
+  if (envio.prioridade_envio >= 4) {
+    return { label: 'Média IA', cor: 'bg-blue-100 text-blue-700' }
+  }
+  return { label: 'Baixa IA', cor: 'bg-gray-100 text-gray-500' }
 }
 
 // ── Card de envio ─────────────────────────────────────────────────────────────
@@ -194,38 +440,52 @@ function ModalMensagem({
 function CardEnvio({
   envio,
   onVerMensagem,
+  onRetentar,
+  retentando,
+  posicao,
 }: {
   envio: Envio
   onVerMensagem: (envio: Envio) => void
+  onRetentar?: (envio: Envio) => void
+  retentando?: boolean
+  posicao?: number
 }) {
   const StatusIcone = STATUS_ICONE[envio.status]
   const estaEnviado = envio.status === 'sent'
   const falhou = envio.status === 'failed'
-
   const eCupom = envio.tipo === 'cupom'
+  const prioridade = posicao !== undefined ? getPrioridadeLabel(envio) : null
 
   return (
     <div className="bg-white border border-gray-200 rounded-xl p-4 hover:shadow-sm transition-shadow">
       <div className="flex gap-3">
         {/* Imagem do produto / ícone de cupom */}
-        <div className={`shrink-0 w-16 h-16 rounded-lg overflow-hidden border border-gray-200 ${
-          eCupom ? 'bg-orange-50 flex items-center justify-center' : 'bg-gray-100'
-        }`}>
-          {eCupom ? (
-            <Tag className="w-7 h-7 text-orange-400" />
-          ) : envio.produto?.url_imagem ? (
-            <img
-              src={envio.produto.url_imagem}
-              alt={envio.produto.nome ?? ''}
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                ;(e.target as HTMLImageElement).style.display = 'none'
-              }}
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <MessageSquare className="w-6 h-6 text-gray-300" />
-            </div>
+        <div className="relative shrink-0">
+          <div className={`w-16 h-16 rounded-lg overflow-hidden border border-gray-200 ${
+            eCupom ? 'bg-orange-50 flex items-center justify-center' : 'bg-gray-100'
+          }`}>
+            {eCupom ? (
+              <Tag className="w-7 h-7 text-orange-400" />
+            ) : envio.produto?.url_imagem ? (
+              <img
+                src={envio.produto.url_imagem}
+                alt={envio.produto.nome ?? ''}
+                className="w-full h-full object-cover"
+                onError={(e) => {
+                  ;(e.target as HTMLImageElement).style.display = 'none'
+                }}
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center">
+                <MessageSquare className="w-6 h-6 text-gray-300" />
+              </div>
+            )}
+          </div>
+          {/* Badge de posição na fila */}
+          {posicao !== undefined && (
+            <span className="absolute -top-2 -left-2 flex items-center justify-center w-6 h-6 rounded-full bg-brand-600 text-white text-[10px] font-bold shadow-sm ring-2 ring-white">
+              {posicao}
+            </span>
           )}
         </div>
 
@@ -276,6 +536,12 @@ function CardEnvio({
 
           {/* Meta info */}
           <div className="flex items-center flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-gray-500">
+            {/* Label de prioridade (só na aba aguardando) */}
+            {prioridade && (
+              <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold ${prioridade.cor}`}>
+                {prioridade.label}
+              </span>
+            )}
             {envio.campanha && (
               <span className="flex items-center gap-1">
                 <Send className="w-3 h-3" />
@@ -320,14 +586,25 @@ function CardEnvio({
 
       {/* Rodapé */}
       <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between">
-        <button
-          onClick={() => onVerMensagem(envio)}
-          className="flex items-center gap-1.5 text-xs text-brand-600 hover:text-brand-800 font-medium transition-colors"
-          disabled={!envio.generated_message}
-        >
-          <MessageSquare className="w-3.5 h-3.5" />
-          {envio.generated_message ? 'Ver mensagem' : 'Sem mensagem'}
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => onVerMensagem(envio)}
+            className="flex items-center gap-1.5 text-xs text-brand-600 hover:text-brand-800 font-medium transition-colors"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            Ver oferta
+          </button>
+          {falhou && onRetentar && (
+            <button
+              onClick={() => onRetentar(envio)}
+              disabled={retentando}
+              className="flex items-center gap-1.5 text-xs text-red-600 hover:text-red-800 font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${retentando ? 'animate-spin' : ''}`} />
+              {retentando ? 'Retentando…' : 'Retentar'}
+            </button>
+          )}
+        </div>
         {envio.affiliate_url && (
           <a
             href={envio.affiliate_url}
@@ -362,37 +639,35 @@ export default function PaginaListaEnvio() {
   const [carregando, setCarregando] = useState(true)
   const [carregandoCampanhas, setCarregandoCampanhas] = useState(true)
   const [envioSelecionado, setEnvioSelecionado] = useState<Envio | null>(null)
+  const [retentando, setRetentando] = useState<Set<number>>(new Set())
 
   const buscaRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // Carregar campanhas para o filtro
-  useEffect(() => {
-    publicacoesServico
-      .listarCampanhasFiltro()
-      .then(setCampanhas)
-      .catch(() => toast.error('Erro ao carregar campanhas'))
-      .finally(() => setCarregandoCampanhas(false))
-  }, [])
 
   const carregar = useCallback(async () => {
     setCarregando(true)
     try {
+      // Recarrega campanhas e envios em paralelo para manter os contadores atualizados
       const abaAtual = ABAS.find((a) => a.id === aba)
-      const resultado = await publicacoesServico.listar({
-        status: abaAtual?.statuses ?? undefined,
-        campanha_id: campanhaFiltro || undefined,
-        busca: busca || undefined,
-        data_de: dataInicio || undefined,
-        data_ate: dataFim || undefined,
-        pagina,
-        por_pagina: 20,
-      })
+      const [resultado, campanhasAtualizadas] = await Promise.all([
+        publicacoesServico.listar({
+          status: abaAtual?.statuses ?? undefined,
+          campanha_id: campanhaFiltro || undefined,
+          busca: busca || undefined,
+          data_de: dataInicio || undefined,
+          data_ate: dataFim || undefined,
+          pagina,
+          por_pagina: 20,
+        }),
+        publicacoesServico.listarCampanhasFiltro(),
+      ])
       setEnvios(resultado.itens)
       setTotal(resultado.total)
+      setCampanhas(campanhasAtualizadas)
     } catch {
       toast.error('Erro ao carregar envios')
     } finally {
       setCarregando(false)
+      setCarregandoCampanhas(false)
     }
   }, [aba, campanhaFiltro, busca, dataInicio, dataFim, pagina])
 
@@ -410,6 +685,23 @@ export default function PaginaListaEnvio() {
     setBusca(valor)
     if (buscaRef.current) clearTimeout(buscaRef.current)
     buscaRef.current = setTimeout(() => setPagina(1), 400)
+  }
+
+  async function handleRetentar(envio: Envio) {
+    setRetentando((prev) => new Set(prev).add(envio.id))
+    try {
+      await publicacoesServico.retentar(envio.id, envio.tipo)
+      toast.success('Reenvio agendado com sucesso')
+      await carregar()
+    } catch {
+      toast.error('Não foi possível agendar o reenvio')
+    } finally {
+      setRetentando((prev) => {
+        const next = new Set(prev)
+        next.delete(envio.id)
+        return next
+      })
+    }
   }
 
   // Totais por aba (usando campanhas)
@@ -553,7 +845,7 @@ export default function PaginaListaEnvio() {
 
       {/* Conteúdo */}
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-5xl mx-auto px-6 py-6">
+        <div className="px-4 py-4">
           {carregando ? (
             <div className="flex flex-col items-center justify-center py-20 gap-3">
               <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
@@ -578,12 +870,15 @@ export default function PaginaListaEnvio() {
                   {total} envio{total !== 1 ? 's' : ''} encontrado{total !== 1 ? 's' : ''}
                 </p>
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {envios.map((envio) => (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {envios.map((envio, index) => (
                   <CardEnvio
                     key={envio.id}
                     envio={envio}
                     onVerMensagem={setEnvioSelecionado}
+                    onRetentar={handleRetentar}
+                    retentando={retentando.has(envio.id)}
+                    posicao={aba === 'aguardando' ? (pagina - 1) * 20 + index + 1 : undefined}
                   />
                 ))}
               </div>
@@ -615,9 +910,9 @@ export default function PaginaListaEnvio() {
         </div>
       </div>
 
-      {/* Modal de mensagem */}
+      {/* Modal Ver Oferta */}
       {envioSelecionado && (
-        <ModalMensagem
+        <ModalOferta
           envio={envioSelecionado}
           onFechar={() => setEnvioSelecionado(null)}
         />

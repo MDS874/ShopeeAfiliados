@@ -8,6 +8,7 @@ import type {
   GrupoMonitoradoShopee,
   GrupoWhatsAppCampanhaResposta,
   GrupoWhatsAppEvolution,
+  MetricasCampanhasResposta,
   ProdutoCapturadoResposta,
   ProdutoComAnalisesResposta,
   ProdutoShopeeResposta,
@@ -89,9 +90,21 @@ export const shopeeServico = {
     return data.dados as ProdutoShopeeResposta
   },
 
+  async coletarNovamente(produtoId: string): Promise<ProdutoShopeeResposta> {
+    const { data } = await api.post<RespostaBase<ProdutoShopeeResposta>>(
+      `/shopee/produtos/${produtoId}/coletar-novamente`
+    )
+    return data.dados as ProdutoShopeeResposta
+  },
+
   async listarCampanhas(): Promise<CampanhaShopeeResposta[]> {
     const { data } = await api.get<RespostaBase<CampanhaShopeeResposta[]>>('/shopee/campanhas')
     return data.dados as CampanhaShopeeResposta[]
+  },
+
+  async buscarMetricasCampanhas(): Promise<MetricasCampanhasResposta> {
+    const { data } = await api.get<RespostaBase<MetricasCampanhasResposta>>('/shopee/campanhas/metricas')
+    return data.dados as MetricasCampanhasResposta
   },
 
   async criarCampanha(payload: CampanhaShopeeCriar): Promise<CampanhaShopeeResposta> {
@@ -150,6 +163,7 @@ export const shopeeServico = {
     categorias?: string[]
     comissao_min_pct?: number
     comissao_min_brl?: number
+    horas?: number
   } = {}): Promise<RespostaPaginada<ProdutoCapturadoResposta>> {
     const { data } = await api.get<RespostaBase<RespostaPaginada<ProdutoCapturadoResposta>>>(
       '/shopee/produtos-capturados',
@@ -161,6 +175,7 @@ export const shopeeServico = {
           ...(params.categorias?.length ? { categorias: params.categorias.join(',') } : {}),
           ...(params.comissao_min_pct != null ? { comissao_min_pct: params.comissao_min_pct } : {}),
           ...(params.comissao_min_brl != null ? { comissao_min_brl: params.comissao_min_brl } : {}),
+          ...(params.horas != null ? { horas: params.horas } : {}),
         },
       },
     )
@@ -206,5 +221,14 @@ export const shopeeServico = {
       { params: { forcar_reenvio: forcarReenvio } }
     )
     return data.dados as { mensagem: string; total: number; analise_disparada: boolean }
+  },
+
+  // Envia produto manualmente para campanha específica — sem análise IA
+  async enviarManual(produtoId: string, campanhaId: string): Promise<{ mensagem: string; item_id: number; ja_enfileirado: boolean }> {
+    const { data } = await api.post<RespostaBase<{ mensagem: string; item_id: number; ja_enfileirado: boolean }>>(
+      `/shopee/produtos/${produtoId}/enviar-manual`,
+      { campanha_id: campanhaId }
+    )
+    return data.dados as { mensagem: string; item_id: number; ja_enfileirado: boolean }
   },
 }

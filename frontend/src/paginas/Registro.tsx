@@ -6,11 +6,11 @@ import { z } from 'zod'
 import { Bot } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { autenticacaoServico } from '../servicos/autenticacao'
-import { useAuthStore } from '../contextos/authStore'
 
 const schema = z.object({
   nome: z.string().min(3, 'Mínimo 3 caracteres'),
   email: z.string().email('E-mail inválido'),
+  telefone: z.string().min(8, 'Telefone inválido').max(20),
   senha: z
     .string()
     .min(8, 'Mínimo 8 caracteres')
@@ -26,7 +26,6 @@ type RegistroForm = z.infer<typeof schema>
 
 export default function PaginaRegistro() {
   const [carregando, setCarregando] = useState(false)
-  const { salvarToken, salvarUsuario } = useAuthStore()
   const navigate = useNavigate()
 
   const {
@@ -35,21 +34,19 @@ export default function PaginaRegistro() {
     formState: { errors },
   } = useForm<RegistroForm>({ resolver: zodResolver(schema) })
 
-  async function onSubmit({ nome, email, senha }: RegistroForm) {
+  async function onSubmit({ nome, email, telefone, senha }: RegistroForm) {
     setCarregando(true)
     try {
-      const resposta = await autenticacaoServico.registrar({ nome, email, senha })
-      if (!resposta.erro && resposta.dados) {
-        salvarToken(resposta.dados.access_token)
-        const me = await autenticacaoServico.obterUsuarioAtual()
-        if (me.dados) salvarUsuario(me.dados)
-        toast.success('Conta criada! Bem-vindo ao AfiliadoIA 🎉')
-        navigate('/dashboard')
+      const resposta = await autenticacaoServico.registrar({ nome, email, telefone, senha })
+      if (!resposta.erro) {
+        toast.success('Conta criada! Verifique seu código de ativação.')
+        navigate('/ativacao', { state: { email } })
       } else {
         toast.error(resposta.erro ?? 'Erro ao criar conta')
       }
-    } catch {
-      toast.error('Erro inesperado. Tente novamente.')
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? 'Erro inesperado. Tente novamente.'
+      toast.error(msg)
     } finally {
       setCarregando(false)
     }
@@ -72,6 +69,7 @@ export default function PaginaRegistro() {
               {[
                 { campo: 'nome', label: 'Seu nome', type: 'text', placeholder: 'João Silva' },
                 { campo: 'email', label: 'E-mail', type: 'email', placeholder: 'joao@email.com' },
+                { campo: 'telefone', label: 'Telefone / WhatsApp', type: 'tel', placeholder: '+55 11 99999-9999' },
                 { campo: 'senha', label: 'Senha', type: 'password', placeholder: '••••••••' },
                 { campo: 'confirmar_senha', label: 'Confirmar senha', type: 'password', placeholder: '••••••••' },
               ].map(({ campo, label, type, placeholder }) => (
@@ -108,3 +106,4 @@ export default function PaginaRegistro() {
     </div>
   )
 }
+

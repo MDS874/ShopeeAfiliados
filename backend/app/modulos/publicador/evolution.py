@@ -1,15 +1,9 @@
 """
 Módulo: modulos/publicador/evolution.py
 Responsabilidade: Provisionamento de instâncias Evolution API e envio de mensagens.
-Usa Docker SDK Python para gerenciar containers dinamicamente.
-Implementação completa: Fase 3 (provisionamento) e Fase 4 (envio)
-
-Especificação de provisionamento (seção 9.2 do documento técnico):
-  - Imagem: evolution-api-custom:v2.3.7 (Node 20 + app v2.3.7)
-  - Nome do container: evolution_{usuario_id}
-  - Rede: afiliadoia_rede
-  - Restart policy: unless-stopped
-  - Token: UUID v4 gerado e armazenado em instancias_whatsapp
+Usa a REST API da Evolution API (container único compartilhado) para gerenciar
+instâncias por usuário — sem Docker SDK.
+Cada usuário tem uma "instance" lógica dentro do único container Evolution API.
 """
 import logging
 import re
@@ -27,91 +21,89 @@ logger = obter_logger("afiliadoia.modulos.publicador.evolution")
 _cfg = obter_configuracoes()
 
 
-def _evolution_db_url() -> str:
-    """Constrói URL do banco evolution_api a partir do DATABASE_URL da app.
+def _global_headers() -> dict:
+    """Headers usando a chave global da Evolution API para operações de gerenciamento."""
+    return {"apikey": _cfg.evolution_api_key, "Content-Type": "application/json"}
 
-    Troca o nome do banco de 'afiliadoia' para 'evolution_api',
-    e 'banco' → 'localhost:5433' quando rodando no host (dev).
-    """
-    url = _cfg.database_url_sync  # usa sync (psycopg)
-    parsed = urlparse(url)
-    # Ajustar host: dentro do Docker é "banco:5432", no host é "localhost:5433"
-    host = parsed.hostname or "localhost"
-    port = parsed.port or 5432
-    if host in ("banco", "afiliadoia_banco"):
-        host = "localhost"
-        port = 5433
-    return (
-        f"postgresql://{parsed.username}:{parsed.password}"
-        f"@{host}:{port}/evolution_api"
-    )
+
+def _instance_name(usuario_id: str) -> str:
+    return f"evolution_{usuario_id}"
 
 
 def provisionar_instancia(usuario_id: str, token: str) -> dict:
     """
-    Provisiona container Evolution API para o usuário.
-    Conforme especificação da seção 9.2 do documento técnico.
+    Cria uma instância lógica na Evolution API compartilhada via REST.
+    Não cria containers Docker — usa o container único `afiliadoia_evolution`.
 
     Args:
-        usuario_id: UUID do usuário (string) — usado no nome do container
-        token: UUID v4 gerado — autenticação da instância
+        usuario_id: UUID do usuário — define o nome da instância
+        token: UUID v4 gerado — será o token (apikey) da instância
 
     Returns:
-        Dict com container_id, status e porta_host (porta mapeada no host)
+        Dict com instance_name e status
 
     Raises:
-        DockerException: Se o Docker não estiver disponível ou criação falhar
+        httpx.HTTPError: Se a Evolution API retornar erro inesperado
     """
-    import docker
-    from docker.errors import DockerException
-    try:
-        cliente = docker.from_env()
-        container = cliente.containers.run(
-            image="evolution-api-custom:v2.3.7",
-            name=f"evolution_{usuario_id}",
-            detach=True,
-            environment={
-                "AUTHENTICATION_API_KEY": token,
-                "DATABASE_ENABLED": "true",
-                "DATABASE_PROVIDER": "postgresql",
-                "DATABASE_CONNECTION_URI": (
-                    "postgresql://afiliadoia:afiliadoia_senha"
-                    "@afiliadoia_banco:5432/evolution_api"
-                ),
-                "CACHE_REDIS_ENABLED": "true",
-                "CACHE_REDIS_URI": "redis://afiliadoia_cache:6379/3",
-                "CACHE_REDIS_PREFIX_KEY": f"evo_{usuario_id[:8]}",
-                "CACHE_LOCAL_ENABLED": "false",
-                "LOG_LEVEL": "DEBUG",
-                "LOG_BAILEYS": "error",
-            },
-            network=_cfg.docker_network,
-            restart_policy={"Name": "unless-stopped"},
-            ports={"8080/tcp": None},  # Porta dinâmica no host
-        )
+    nome = _instance_name(usuario_id)
+    base_url = _cfg.evolution_api_base_url
 
-        # Reload para obter port bindings atualizados
-        container.reload()
-        port_bindings = container.attrs.get("NetworkSettings", {}).get("Ports", {})
-        porta_8080 = port_bindings.get("8080/tcp")
-        porta_host = int(porta_8080[0]["HostPort"]) if porta_8080 else None
+    try:
+        with httpx.Client(timeout=30.0) as http:
+            resp = http.post(
+                f"{base_url}/instance/create",
+                json={
+                    "instanceName": nome,
+                    "token": token,
+                    "integration": "WHATSAPP-BAILEYS",
+                    "qrcode": True,
+                },
+                headers=_global_headers(),
+            )
+
+            if resp.status_code == 403:
+                # Instância já existe com token diferente — apagar e recriar
+                # para garantir que o novo token é o correto.
+                logger.info(
+                    "Instância já existe na Evolution API; removendo para recriar com novo token",
+                    extra={"usuario_id": usuario_id, "instancia": nome},
+                )
+                del_resp = http.delete(
+                    f"{base_url}/instance/delete/{nome}",
+                    headers=_global_headers(),
+                )
+                logger.debug("Delete instância Evolution API: status=%s", del_resp.status_code)
+
+                # Recriar com o novo token
+                resp2 = http.post(
+                    f"{base_url}/instance/create",
+                    json={
+                        "instanceName": nome,
+                        "token": token,
+                        "integration": "WHATSAPP-BAILEYS",
+                        "qrcode": True,
+                    },
+                    headers=_global_headers(),
+                )
+                if resp2.status_code not in (200, 201):
+                    resp2.raise_for_status()
+
+            elif resp.status_code not in (200, 201):
+                resp.raise_for_status()
 
         logger.info(
-            "Instância Evolution API provisionada",
-            extra={
-                "usuario_id": usuario_id,
-                "container_id": container.id,
-                "porta_host": porta_host,
-            },
+            "Instância Evolution API provisionada via REST",
+            extra={"usuario_id": usuario_id, "instancia": nome},
         )
         return {
-            "container_id": container.id,
-            "status": container.status,
-            "porta_host": porta_host,
+            "container_id": None,   # sem container individual
+            "status": "running",
+            "porta_host": None,     # sem porta individual
+            "instance_name": nome,
         }
-    except DockerException as exc:
+    except httpx.HTTPError as exc:
         logger.error(
-            "Falha ao provisionar instância Evolution API",
+            "Falha ao provisionar instância Evolution API via REST",
             extra={"usuario_id": usuario_id},
             exc_info=True,
         )
@@ -120,33 +112,37 @@ def provisionar_instancia(usuario_id: str, token: str) -> dict:
 
 def desprovisionar_instancia(usuario_id: str) -> bool:
     """
-    Remove container Evolution API do usuário.
-    Chamado no cancelamento/suspensão da conta.
+    Remove a instância lógica da Evolution API via REST.
+    Não remove containers Docker — apenas deleta a instância no container compartilhado.
 
     Returns:
         True se removido com sucesso, False se não encontrado.
     """
-    import docker
-    from docker.errors import DockerException, NotFound
+    nome = _instance_name(usuario_id)
+    base_url = _cfg.evolution_api_base_url
+
     try:
-        cliente = docker.from_env()
-        container = cliente.containers.get(f"evolution_{usuario_id}")
-        container.stop()
-        container.remove()
+        with httpx.Client(timeout=15.0) as http:
+            resp = http.delete(
+                f"{base_url}/instance/delete/{nome}",
+                headers=_global_headers(),
+            )
+            if resp.status_code == 404:
+                logger.warning(
+                    "Instância não encontrada para remoção",
+                    extra={"usuario_id": usuario_id, "instancia": nome},
+                )
+                return False
+            resp.raise_for_status()
+
         logger.info(
-            "Instância Evolution API removida",
-            extra={"usuario_id": usuario_id},
+            "Instância Evolution API removida via REST",
+            extra={"usuario_id": usuario_id, "instancia": nome},
         )
         return True
-    except NotFound:
-        logger.warning(
-            "Container não encontrado para remoção",
-            extra={"usuario_id": usuario_id},
-        )
-        return False
-    except DockerException as exc:
+    except httpx.HTTPError as exc:
         logger.error(
-            "Falha ao remover instância Evolution API",
+            "Falha ao remover instância Evolution API via REST",
             extra={"usuario_id": usuario_id},
             exc_info=True,
         )

@@ -6,6 +6,7 @@ import type {
   AdminPersonaResumo,
   AdminGrupoResumo,
   AdminDashboardGerencial,
+  AdminSessaoWhatsApp,
   FeatureFlag,
 } from '../tipos'
 
@@ -73,6 +74,24 @@ export const adminServico = {
     const { data } = await api.post<RespostaBase<{ enfileirados: number }>>(
       '/admin/importar-ids-shopee-lista',
       { ids },
+    )
+    return data
+  },
+
+  async listarSessoesWhatsApp(): Promise<RespostaBase<AdminSessaoWhatsApp[]>> {
+    const { data } = await api.get<RespostaBase<AdminSessaoWhatsApp[]>>(
+      '/admin/sessoes-whatsapp',
+    )
+    return data
+  },
+
+  async atualizarWarming(
+    instanciaId: string,
+    warmingOverrideDias: number | null,
+  ): Promise<RespostaBase<AdminSessaoWhatsApp>> {
+    const { data } = await api.patch<RespostaBase<AdminSessaoWhatsApp>>(
+      `/admin/sessoes-whatsapp/${instanciaId}/warming`,
+      { warming_override_dias: warmingOverrideDias },
     )
     return data
   },

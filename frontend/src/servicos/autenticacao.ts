@@ -9,8 +9,18 @@ import type {
 } from '../tipos'
 
 export const autenticacaoServico = {
-  async registrar(dados: RegistroUsuario): Promise<RespostaBase<TokenResposta>> {
-    const { data } = await api.post<RespostaBase<TokenResposta>>('/auth/registrar', dados)
+  async registrar(dados: RegistroUsuario): Promise<RespostaBase<{ mensagem: string; email: string }>> {
+    const { data } = await api.post('/auth/registrar', dados)
+    return data
+  },
+
+  async verificarCodigo(email: string, codigo: string): Promise<RespostaBase<TokenResposta>> {
+    const { data } = await api.post<RespostaBase<TokenResposta>>('/auth/verificar', { email, codigo })
+    return data
+  },
+
+  async reenviarCodigo(email: string): Promise<RespostaBase<{ mensagem: string }>> {
+    const { data } = await api.post('/auth/reenviar-codigo', { email })
     return data
   },
 

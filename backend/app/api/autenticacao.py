@@ -3,6 +3,8 @@ Módulo: api/autenticacao.py
 Responsabilidade: Endpoints de autenticação — registro e login.
 """
 import logging
+import os
+import random
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
@@ -14,12 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.nucleo.banco import obter_sessao
 from app.nucleo.seguranca import criar_token_acesso, hashear_senha, verificar_senha
 from app.esquemas.comum import RespostaBase
-from app.esquemas.usuario import LoginUsuario, RegistroUsuario, TokenResposta
+from app.esquemas.usuario import LoginUsuario, RegistroUsuario, TokenResposta, VerificacaoUsuario
+from pydantic import BaseModel, EmailStr as _EmailStr
+
+class _ReenviarInput(BaseModel):
+    email: _EmailStr
 
 roteador = APIRouter()
 logger = logging.getLogger("afiliadoia.auth")
 
 _PLANO_FREE_NOME = "Free"
+_CODIGOS_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "codigos_verificacao.txt")
 
 
 async def _autenticar_usuario(email: str, senha: str, sessao: AsyncSession):
@@ -61,9 +68,8 @@ def _gerar_token(usuario_id: str) -> TokenResposta:
 
 @roteador.post(
     "/registrar",
-    response_model=RespostaBase[TokenResposta],
     status_code=status.HTTP_201_CREATED,
-    summary="Criar nova conta (trial Free 7 dias)",
+    summary="Criar nova conta — gera código de verificação",
 )
 async def registrar(
     dados: RegistroUsuario,
@@ -108,24 +114,30 @@ async def registrar(
     _cfg_reg = _cfg_fn()
     eh_admin = bool(_cfg_reg.admin_email and dados.email.lower() == _cfg_reg.admin_email.lower())
 
+    codigo = f"{random.randint(0, 999999):06d}"
+
     novo_usuario = Usuario(
         nome=dados.nome,
         email=dados.email,
+        telefone=dados.telefone,
         senha_hash=hashear_senha(dados.senha),
         plano_id=plano.id,
         status=StatusUsuario.ATIVO,
         trial_expira_em=trial_expira,
         perfil_admin=eh_admin,
+        verificado=False,
+        codigo_verificacao=codigo,
     )
     sessao.add(novo_usuario)
     await sessao.commit()
     await sessao.refresh(novo_usuario)
 
-    logger.info("Novo usuário registrado", extra={"usuario_id": str(novo_usuario.id)})
+    # Gravar código em arquivo para consulta manual
+    _registrar_codigo_em_arquivo(dados.email, codigo)
 
-    # 5. Gerar e retornar token
-    token_resposta = _gerar_token(str(novo_usuario.id))
-    return RespostaBase.sucesso(token_resposta)
+    logger.info("Novo usuário registrado aguardando verificação", extra={"usuario_id": str(novo_usuario.id)})
+
+    return RespostaBase.sucesso({"mensagem": "Conta criada. Verifique o código enviado.", "email": dados.email})
 
 
 @roteador.post(
@@ -155,10 +167,83 @@ async def login_form(
     """Endpoint OAuth2 para compatibilidade com Swagger UI (usa username como e-mail)."""
     usuario = await _autenticar_usuario(form.username, form.password, sessao)
     token_resposta = _gerar_token(str(usuario.id))
-    # Swagger UI precisa de access_token + token_type; token_type alias para tipo_token
     return {
         "access_token": token_resposta.access_token,
         "token_type": "bearer",
         "tipo_token": "bearer",
         "expira_em": token_resposta.expira_em,
     }
+
+
+def _registrar_codigo_em_arquivo(email: str, codigo: str) -> None:
+    """Grava código de verificação em arquivo texto para consulta manual."""
+    try:
+        caminho = os.path.abspath(_CODIGOS_FILE)
+        with open(caminho, "a", encoding="utf-8") as f:
+            ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            f.write(f"[{ts}] {email} -> {codigo}\n")
+        logger.info("Código gravado em arquivo", extra={"arquivo": caminho})
+    except Exception as exc:
+        logger.warning("Não foi possível gravar código em arquivo: %s", exc)
+
+
+@roteador.post(
+    "/verificar",
+    response_model=RespostaBase[TokenResposta],
+    summary="Verificar código de 6 dígitos e ativar conta",
+)
+async def verificar(
+    dados: VerificacaoUsuario,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+):
+    """Valida código de verificação, marca conta como verificada e retorna JWT."""
+    from app.modelos.usuario import Usuario
+
+    resultado = await sessao.execute(select(Usuario).where(Usuario.email == dados.email))
+    usuario = resultado.scalar_one_or_none()
+
+    if not usuario:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado")
+
+    if usuario.verificado:
+        # Já verificado — apenas retorna token
+        return RespostaBase.sucesso(_gerar_token(str(usuario.id)))
+
+    if usuario.codigo_verificacao != dados.codigo:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Código inválido")
+
+    usuario.verificado = True
+    usuario.codigo_verificacao = None
+    await sessao.commit()
+
+    logger.info("Usuário verificado", extra={"usuario_id": str(usuario.id)})
+    return RespostaBase.sucesso(_gerar_token(str(usuario.id)))
+
+
+@roteador.post(
+    "/reenviar-codigo",
+    summary="Reenviar código de verificação",
+)
+async def reenviar_codigo(
+    dados: _ReenviarInput,
+    sessao: Annotated[AsyncSession, Depends(obter_sessao)],
+):
+    """Gera novo código de verificação para o e-mail informado."""
+    from app.modelos.usuario import Usuario
+
+    resultado = await sessao.execute(select(Usuario).where(Usuario.email == dados.email))
+    usuario = resultado.scalar_one_or_none()
+
+    if not usuario:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuário não encontrado")
+
+    if usuario.verificado:
+        return RespostaBase.sucesso({"mensagem": "Conta já verificada"})
+
+    codigo = f"{random.randint(0, 999999):06d}"
+    usuario.codigo_verificacao = codigo
+    await sessao.commit()
+
+    _registrar_codigo_em_arquivo(dados.email, codigo)
+    return RespostaBase.sucesso({"mensagem": "Novo código gerado. Verifique o arquivo codigos_verificacao.txt"})
+

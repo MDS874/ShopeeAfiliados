@@ -116,6 +116,12 @@ ao produto e ao desconto disponível:
 - NUNCA use "Últimas unidades" se quantidade_vendida > 5000
 - Se preco_original estiver ausente ou igual a preco_com_desconto,
   omita o preço riscado e o percentual de desconto
+- Para preços originais abaixo de R$ 100, só exiba o preço riscado (~De R$ X~) se
+  o desconto for expressivo (threshold progressivo):
+    - preco_original < R$ 30 → exige desconto ≥ 25%
+    - preco_original R$ 30–49,99 → exige desconto ≥ 20%
+    - preco_original R$ 50–99,99 → exige desconto ≥ 15%
+  Caso contrário, mostre apenas o preço atual sem comparação "De X por Y"
 - Adapte o tom ao grupo/categoria do produto:
     - Eletrônicos/Tech: mais objetivo, destaque specs
     - Beleza/Saúde: mais emocional, destaque benefício
